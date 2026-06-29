@@ -17,6 +17,14 @@ pub struct HTN {
     pub mappings: HashMap<u32, u32>,
 }
 
+impl PartialEq for HTN {
+    fn eq(&self, other: &Self) -> bool {
+        HTN::is_isomorphic(self, other)
+    }
+}
+
+impl Eq for HTN {}
+
 impl HTN {
     pub fn new(
         tasks: BTreeSet<u32>,
