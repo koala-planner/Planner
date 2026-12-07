@@ -2,8 +2,9 @@
 use crate::domain_description::DomainTasks;
 
 use super::task_structs::{Method, Task};
-use super::vf2_isomorphism;
-use super::Graph;
+use petgraph::algo::is_isomorphic_matching;
+use petgraph::graphmap::DiGraphMap;
+use petgraph::Direction::{Incoming, Outgoing};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::{self};
@@ -11,7 +12,7 @@ use std::rc::Rc;
 
 #[derive(Debug, Clone)]
 pub struct HTN {
-    network: Graph,
+    network: DiGraphMap<u32, ()>,
     pub domain: Rc<DomainTasks>, // TODO: Convert to Weak
     // A mapping from task id in the network to its ID in the domain
     pub mappings: HashMap<u32, u32>,
@@ -32,8 +33,22 @@ impl HTN {
         domain: Rc<DomainTasks>,
         mappings: HashMap<u32, u32>,
     ) -> HTN {
+        let mut network = DiGraphMap::with_capacity(tasks.len(), orderings.len());
+        for id in tasks.iter() {
+            network.add_node(*id);
+        }
+        for (before, after) in orderings {
+            // add_edge would silently create a missing endpoint as a task with no mapping
+            debug_assert!(
+                tasks.contains(&before) && tasks.contains(&after),
+                "ordering ({}, {}) refers to a task that is not in the network",
+                before,
+                after
+            );
+            network.add_edge(before, after, ());
+        }
         HTN {
-            network: Graph::new(tasks, orderings),
+            network,
             mappings,
             domain: domain,
         }
@@ -48,12 +63,11 @@ impl HTN {
     }
 
     pub fn get_orderings(&self) -> Vec<(u32, u32)> {
-        self.network.get_edges()
+        self.network.all_edges().map(|(a, b, _)| (a, b)).collect()
     }
 
     pub fn get_all_tasks(&self) -> Vec<&RefCell<Task>> {
-        self.network
-            .nodes
+        self.get_nodes()
             .iter()
             .map(|id| self.get_task(*id))
             .collect()
@@ -75,23 +89,22 @@ impl HTN {
     }
 
     pub fn get_all_tasks_with_ids(&self) -> Vec<(&RefCell<Task>, u32)> {
-        self.network
-            .nodes
+        self.get_nodes()
             .iter()
             .map(|id| (self.get_task(*id), *id))
             .collect()
     }
 
     pub fn get_task_id_set(&self) -> HashSet<u32> {
-        self.network.nodes.iter().copied().collect()
+        self.network.nodes().collect()
     }
 
     pub fn count_tasks(&self) -> usize {
-        self.network.count_nodes()
+        self.network.node_count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.network.count_nodes() == 0
+        self.network.node_count() == 0
     }
 
     pub fn get_task(&self, node_id: u32) -> &std::cell::RefCell<Task> {
@@ -104,62 +117,73 @@ impl HTN {
     }
 
     pub fn get_unconstrained_tasks(&self) -> BTreeSet<u32> {
-        self.network.get_unconstrained_nodes()
+        self.network
+            .nodes()
+            .filter(|id| self.network.neighbors_directed(*id, Incoming).next().is_none())
+            .collect()
+    }
+
+    // Tasks with no successor in the ordering
+    fn get_last_tasks(&self) -> BTreeSet<u32> {
+        self.network
+            .nodes()
+            .filter(|id| self.network.neighbors_directed(*id, Outgoing).next().is_none())
+            .collect()
     }
 
     pub fn get_incoming_edges(&self, id: u32) -> BTreeSet<u32> {
-        self.network.get_incoming_edges(id)
+        self.network.neighbors_directed(id, Incoming).collect()
     }
 
     pub fn get_outgoing_edges(&self, id: u32) -> BTreeSet<u32> {
-        self.network.get_outgoing_edges(id)
+        self.network.neighbors_directed(id, Outgoing).collect()
     }
 
     pub fn decompose(&self, id: u32, method: &Method) -> HTN {
-        match &*self.get_task(id).borrow() {
-            Task::Primitive(_) => {
-                panic!("task is primitive");
+        if let Task::Primitive(_) = &*self.get_task(id).borrow() {
+            panic!("task is primitive");
+        }
+
+        // The method's subtasks get fresh ids 
+        let network_max_id = self.network.nodes().max().unwrap();
+        let subnetwork_max_id = method.decomposition.network.nodes().max().unwrap();
+        let max_id = network_max_id.max(subnetwork_max_id) + 1;
+        let subnetwork = HTN::relabel_nodes(&method.decomposition, max_id);
+
+        // Replace the task by the subnetwork.
+        let predecessors = self.get_incoming_edges(id);
+        let successors = self.get_outgoing_edges(id);
+        let mut network = self.network.clone();
+        network.remove_node(id);
+        for node in subnetwork.get_nodes() {
+            network.add_node(node);
+        }
+        for (before, after, _) in subnetwork.network.all_edges() {
+            network.add_edge(before, after, ());
+        }
+        let first_tasks = subnetwork.get_unconstrained_tasks();
+        for predecessor in predecessors.iter() {
+            for first in first_tasks.iter() {
+                network.add_edge(*predecessor, *first, ());
             }
-            _ => {}
         }
-        // Changing IDs
-        let network_max_id = self.network.nodes.iter().max().unwrap();
-        let subgraph_max_id = method.decomposition.network.nodes.iter().max().unwrap();
-        let max_id = *network_max_id.max(subgraph_max_id) + 1;
-        let relabeled_subgraph = HTN::relabel_nodes(&method.decomposition, max_id);
-        // Creating Graph
-        let outgoing_edges = self.network.get_outgoing_edges(id);
-        let incoming_edges = self.network.get_incoming_edges(id);
-        let mut new_graph = self.network.remove_node(id);
-        new_graph = new_graph.add_subgraph(
-            Graph::new(
-                relabeled_subgraph.get_nodes().clone(),
-                relabeled_subgraph.network.get_edges(),
-            ),
-            incoming_edges,
-            outgoing_edges,
-        );
-        let mut new_mappings = self.mappings.clone();
-        new_mappings.remove(&id);
-        for (id, m) in relabeled_subgraph.mappings.iter() {
-            new_mappings.insert(*id, *m);
+        let last_tasks = subnetwork.get_last_tasks();
+        for last in last_tasks.iter() {
+            for successor in successors.iter() {
+                network.add_edge(*last, *successor, ());
+            }
         }
-        let new_nodes = self
-            .network
-            .nodes
-            .iter()
-            .filter(|x| **x != id)
-            .cloned()
-            .collect::<BTreeSet<u32>>()
-            .union(&relabeled_subgraph.get_nodes())
-            .cloned()
-            .collect();
-        HTN::new(
-            new_nodes,
-            new_graph.get_edges(),
-            self.domain.clone(),
-            new_mappings,
-        )
+
+        let mut mappings = self.mappings.clone();
+        mappings.remove(&id);
+        for (id, m) in subnetwork.mappings.iter() {
+            mappings.insert(*id, *m);
+        }
+        HTN {
+            network,
+            domain: self.domain.clone(),
+            mappings,
+        }
     }
 
     pub fn change_mappings(&mut self, changes: Vec<(u32, u32)>) {
@@ -176,15 +200,16 @@ impl HTN {
     }
 
     pub fn relabel_nodes(tn: &HTN, start_index: u32) -> HTN {
-        let new_ids: HashMap<u32, u32> = tn
-            .network
-            .nodes
-            .iter()
-            .cloned()
-            .zip(start_index..)
-            .collect();
-        let mut subgraph = tn.network.clone();
-        subgraph.change_ids(&new_ids);
+        // New ids are handed out in ascending order of the old ids
+        let old_ids = tn.get_nodes();
+        let new_ids: HashMap<u32, u32> = old_ids.iter().cloned().zip(start_index..).collect();
+        let mut subgraph = DiGraphMap::with_capacity(old_ids.len(), tn.network.edge_count());
+        for old_id in old_ids.iter() {
+            subgraph.add_node(new_ids[old_id]);
+        }
+        for (before, after, _) in tn.network.all_edges() {
+            subgraph.add_edge(new_ids[&before], new_ids[&after], ());
+        }
         let new_mappings: HashMap<u32, u32> = tn
             .mappings
             .iter()
@@ -212,7 +237,8 @@ impl HTN {
         }
         let mut new_mapping = self.mappings.clone();
         new_mapping.remove(&id);
-        let new_graph = self.network.remove_node(id);
+        let mut new_graph = self.network.clone();
+        new_graph.remove_node(id);
         HTN {
             network: new_graph,
             mappings: new_mapping,
@@ -220,48 +246,18 @@ impl HTN {
         }
     }
 
-    fn is_approximately_isomorphic(tn1: &HTN, tn2: &HTN) -> bool {
-        let layers_1 = tn1.network.to_layers();
-        let layers_2 = tn2.network.to_layers();
-        if layers_1.len() != layers_2.len() {
-            return false;
-        }
-        let tasks_1 = tn1.layers_to_tasks(layers_1);
-        let tasks_2 = tn2.layers_to_tasks(layers_2);
-        for (x, y) in tasks_1.into_iter().zip(tasks_2.into_iter()) {
-            if x != y {
-                return false;
-            }
-        }
-        return true;
-    }
-
+    
     pub fn is_isomorphic(tn1: &HTN, tn2: &HTN) -> bool {
-        let tasks1 = tn1.count_tasks_with_frequency();
-        let tasks2 = tn2.count_tasks_with_frequency();
-        for (t, count) in tasks1.iter() {
-            if tasks2.contains_key(t) {
-                if tasks2.get(t).unwrap() != count {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-        }
-        if HTN::is_approximately_isomorphic(tn1, tn2) {
-            vf2_isomorphism(&tn1.network, &tn2.network, &tn1.mappings, &tn2.mappings)
-        } else {
+        // Cheap rejection before the search: same tasks, each the same number of times
+        if tn1.count_tasks_with_frequency() != tn2.count_tasks_with_frequency() {
             return false;
         }
-    }
-
-    fn layers_to_tasks(&self, layers: Vec<HashSet<u32>>) -> Vec<HashSet<u32>> {
-        let mut result = Vec::with_capacity(layers.len());
-        for layer in layers.into_iter() {
-            let tasks = layer.into_iter().map(|x| *self.mappings.get(&x).unwrap());
-            result.push(tasks.collect());
-        }
-        result
+        is_isomorphic_matching(
+            &tn1.network,
+            &tn2.network,
+            |node1, node2| tn1.mappings[node1] == tn2.mappings[node2],
+            |_, _| true,
+        )
     }
 
     pub fn is_primitive(&self, id: u32) -> bool {
@@ -288,8 +284,8 @@ impl HTN {
         (u_c, u_a)
     }
 
-    pub fn get_nodes(&self) -> &BTreeSet<u32> {
-        &self.network.nodes
+    pub fn get_nodes(&self) -> BTreeSet<u32> {
+        self.network.nodes().collect()
     }
 
     pub fn contains_task(&self, name: &str) -> bool {
@@ -317,7 +313,10 @@ impl fmt::Display for HTN {
                 self.get_task(*node).borrow().get_name()
             );
         }
-        for (i, j) in self.network.get_edges() {
+        // Sorted so that the same network always prints the same text
+        let mut orderings = self.get_orderings();
+        orderings.sort_unstable();
+        for (i, j) in orderings {
             writeln!(f, "\t{}->{};", i, j);
         }
         writeln!(f, "}}");
@@ -461,9 +460,22 @@ mod tests {
             let result = network.decompose(3, &methods[0]);
             assert_eq!(result.count_tasks(), 8);
             assert_eq!(result.get_unconstrained_tasks(), BTreeSet::from([1, 2]));
-            assert_eq!(Graph::convert_edges_to_vec(&result.network.edges).len(), 8);
+            // Method ids 1..=5 are relabeled to 6..=10; task 3 sat between {1, 2} and 4
+            assert_eq!(
+                BTreeSet::from_iter(result.get_orderings()),
+                BTreeSet::from([
+                    (1, 6),
+                    (2, 6),
+                    (6, 7),
+                    (7, 8),
+                    (7, 9),
+                    (8, 10),
+                    (9, 10),
+                    (10, 4)
+                ])
+            );
             assert_eq!(result.contains_task("Construct"), false);
-            assert_eq!(result.network.edges.get(&1).unwrap().len(), 1);
+            assert_eq!(result.get_outgoing_edges(1), BTreeSet::from([6]));
         } else {
             panic!()
         };
@@ -488,7 +500,7 @@ mod tests {
             domain2.clone(),
             HashMap::from([(5, 1), (6, 2), (7, 3), (8, 4)]),
         );
-        let result = HTN::is_approximately_isomorphic(&htn1, &htn2);
+        let result = HTN::is_isomorphic(&htn1, &htn2);
         assert_eq!(result, true);
         // third graph
         let nodes3: BTreeSet<u32> = BTreeSet::from([5, 6]);
@@ -499,8 +511,69 @@ mod tests {
             domain.clone(),
             HashMap::from([(5, 1), (6, 2)]),
         );
-        let result = HTN::is_approximately_isomorphic(&htn1, &htn3);
+        let result = HTN::is_isomorphic(&htn1, &htn3);
         assert_eq!(result, false);
+    }
+
+    // Builds a network over the initial tasks; `tasks` pairs each node id with its task
+    fn labelled_network(tasks: &[(u32, u32)], orderings: &[(u32, u32)]) -> HTN {
+        HTN::new(
+            tasks.iter().map(|(id, _)| *id).collect(),
+            orderings.to_vec(),
+            Rc::new(create_initial_tasks()),
+            tasks.iter().cloned().collect(),
+        )
+    }
+
+    #[test]
+    pub fn isomorphism_repeated_task_test() {
+        // Two unordered first tasks feeding a chain, with one task occurring twice
+        let tn1 = labelled_network(&[(1, 0), (2, 1), (3, 2), (4, 1)], &[(1, 3), (2, 3), (3, 4)]);
+        let tn2 = labelled_network(&[(4, 0), (5, 1), (6, 2), (7, 1)], &[(4, 6), (5, 6), (6, 7)]);
+        assert_eq!(HTN::is_isomorphic(&tn1, &tn2), true);
+        assert_eq!(HTN::is_isomorphic(&tn2, &tn1), true);
+        // Same shape, but the last node stands for a different task
+        let tn3 = labelled_network(&[(4, 0), (5, 1), (6, 2), (7, 3)], &[(4, 6), (5, 6), (6, 7)]);
+        assert_eq!(HTN::is_isomorphic(&tn1, &tn3), false);
+        // Same tasks, but ordered as a single chain
+        let tn4 = labelled_network(&[(4, 0), (5, 1), (6, 2), (7, 1)], &[(4, 5), (5, 6), (6, 7)]);
+        assert_eq!(HTN::is_isomorphic(&tn2, &tn4), false);
+    }
+
+    #[test]
+    pub fn isomorphism_requires_one_to_one_test() {
+        // Same tasks on both sides, but tn1 orders task 0 before both copies of
+        // task 1 while tn2 orders it before only one of them. Mapping both of
+        // tn1's copies onto the single ordered copy in tn2 must not count.
+        let tn1 = labelled_network(&[(1, 0), (2, 1), (3, 1)], &[(1, 2), (1, 3)]);
+        let tn2 = labelled_network(&[(4, 0), (5, 1), (6, 1)], &[(4, 5)]);
+        assert_eq!(HTN::is_isomorphic(&tn1, &tn2), false);
+        assert_eq!(HTN::is_isomorphic(&tn2, &tn1), false);
+    }
+
+    #[test]
+    pub fn isomorphism_direction_test() {
+        let tn1 = labelled_network(&[(1, 0), (2, 1)], &[(1, 2)]);
+        let tn2 = labelled_network(&[(5, 0), (6, 1)], &[(6, 5)]);
+        assert_eq!(HTN::is_isomorphic(&tn1, &tn2), false);
+    }
+
+    #[test]
+    pub fn duplicate_orderings_test() {
+        let network = labelled_network(
+            &[(1, 0), (2, 1), (3, 2), (4, 3)],
+            &[(3, 4), (2, 3), (1, 3), (1, 3)],
+        );
+        // The repeated ordering is stored once
+        let orderings = network.get_orderings();
+        assert_eq!(orderings.len(), 3);
+        assert_eq!(
+            BTreeSet::from_iter(orderings),
+            BTreeSet::from([(1, 3), (2, 3), (3, 4)])
+        );
+        assert_eq!(network.get_incoming_edges(3), BTreeSet::from([1, 2]));
+        assert_eq!(network.get_outgoing_edges(3), BTreeSet::from([4]));
+        assert_eq!(network.get_outgoing_edges(4), BTreeSet::new());
     }
 
     #[test]
@@ -531,7 +604,8 @@ mod tests {
         assert_eq!(new_htn.is_primitive(3), false);
         assert_eq!(new_htn.mappings.contains_key(&2), false);
         let new_htn_2 = new_htn.apply_action(1);
-        assert_eq!(new_htn_2.get_nodes(), &BTreeSet::from([3, 4]));
+        assert_eq!(new_htn_2.get_nodes(), BTreeSet::from([3, 4]));
+        assert_eq!(new_htn_2.get_orderings(), vec![(3, 4)]);
         assert_eq!(new_htn_2.is_primitive(3), false);
         assert_eq!(new_htn_2.mappings.contains_key(&1), false);
     }
