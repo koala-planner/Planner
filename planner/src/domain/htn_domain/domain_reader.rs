@@ -98,7 +98,7 @@ mod test {
     #[test]
     pub fn correct_count_test() {
         // Fixture: Rover pfile02 (1 rover, 4 waypoints, 1 camera, 1 objective)
-        let domain = read_json_domain("src/domain_description/htn_domain/test_case.json");
+        let domain = read_json_domain("src/domain/htn_domain/test_case.json");
         assert_eq!(domain.facts.count(), 20);
         let facts = [
             "+at[rover0,waypoint0]",
