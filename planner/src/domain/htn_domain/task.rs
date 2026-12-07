@@ -2,7 +2,7 @@ use std::cmp::PartialEq;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use super::{CompoundTask, PrimitiveAction};
+use super::{PrimitiveAction, CompoundTask};
 
 #[derive(Debug, Clone)]
 pub enum Task{
@@ -73,7 +73,7 @@ impl  fmt::Display for Task {
 mod tests {
     use std::collections::HashSet;
 
-    use crate::task_network::{CompoundTask, PrimitiveAction};
+    use super::{CompoundTask, PrimitiveAction};
 
     use super::Task;
     #[test]

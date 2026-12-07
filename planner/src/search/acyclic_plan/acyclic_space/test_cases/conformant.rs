@@ -1,6 +1,6 @@
 use crate::domain::FONDProblem;
 use crate::search::acyclic_plan::acyclic_space::AOStarSearch;
-use crate::task_network::{PrimitiveAction, Task, HTN};
+use crate::domain::{PrimitiveAction, Task, HTN};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 

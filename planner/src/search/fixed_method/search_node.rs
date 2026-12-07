@@ -1,12 +1,12 @@
 #![allow(dead_code)]
 use search_space::SearchSpace;
 
-use super::*;
 use crate::{
-    domain::{FONDProblem, Applicability},
+    domain::*,
     relaxation::RelaxedComposition,
-    task_network::{Task, HTN},
 };
+
+use super::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::{

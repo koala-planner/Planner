@@ -1,4 +1,5 @@
 use std::collections::{HashSet, VecDeque};
+use super::*;
 
 use crate::domain::ClassicalDomain;
 
@@ -282,8 +283,6 @@ fn h_lmcut_core(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{ClassicalDomain, Facts};
-    use crate::task_network::PrimitiveAction;
 
     fn chain_domain() -> ClassicalDomain {
         let facts =

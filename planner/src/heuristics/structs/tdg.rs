@@ -198,8 +198,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        domain::{DomainTasks, FONDProblem, Facts},
-        task_network::{CompoundTask, HTN, Method, PrimitiveAction, Task},
+        domain::*
     };
     #[test]
     pub fn tdg_correctnes_test() {

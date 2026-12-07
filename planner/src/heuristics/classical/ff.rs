@@ -87,8 +87,6 @@ fn plan_length(domain: &ClassicalDomain, graphplan: GraphPlan, goal_state: &Hash
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::domain::Facts;
-    use crate::task_network::PrimitiveAction;
 
     pub fn generate_domain() -> ClassicalDomain {
         let p1 = PrimitiveAction::new(

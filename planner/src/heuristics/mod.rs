@@ -1,10 +1,9 @@
 mod classical;
 mod structs;
 
-use crate::domain::{ClassicalDomain, DomainTasks};
-use crate::task_network::{Task, HTN};
+use crate::domain::*;
 pub use structs::TDG;
-
+pub use structs::GraphPlan;
 pub use classical::{
     h_add,
     h_ff,

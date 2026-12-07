@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::domain::ClassicalDomain;
 use crate::relaxation::RelaxedComposition;
-use crate::task_network::HTN;
+use crate::domain::HTN;
 
 
 pub type ClassicalHeuristic = fn(&ClassicalDomain, &HashSet<u32>, &HashSet<u32>) -> f32;

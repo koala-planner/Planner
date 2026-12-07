@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
-use super::FONDProblem;
+use super::*;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct RawDomain {
@@ -91,8 +91,6 @@ pub fn read_json_domain(path: &str) -> FONDProblem {
 
 #[cfg(test)]
 mod test {
-    use crate::task_network::{CompoundTask, Task};
-
     use super::*;
 
     #[test]

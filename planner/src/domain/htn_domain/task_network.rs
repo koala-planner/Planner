@@ -1,7 +1,6 @@
 #![allow(dead_code, unused_must_use)]
-use crate::domain::DomainTasks;
+use super::*;
 
-use super::task_structs::{Method, Task};
 use petgraph::algo::is_isomorphic_matching;
 use petgraph::graphmap::DiGraphMap;
 use petgraph::Direction::{Incoming, Outgoing};
@@ -328,9 +327,7 @@ impl fmt::Display for HTN {
 mod tests {
     use std::vec;
 
-    use crate::domain::{DomainTasks, FONDProblem, Facts};
-    use crate::task_network::{CompoundTask, PrimitiveAction};
-
+    use crate::domain::*;
     use super::*;
 
     fn create_initial_tasks() -> DomainTasks {

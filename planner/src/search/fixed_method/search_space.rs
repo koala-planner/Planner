@@ -3,9 +3,8 @@ use search_node::{AStarStatus, Edge, SearchNode};
 
 use super::*;
 use crate::{
-    domain::FONDProblem,
+    domain::*,
     relaxation::{OutcomeDeterminizer, RelaxedComposition},
-    task_network::HTN,
 };
 use std::{
     cell::RefCell,

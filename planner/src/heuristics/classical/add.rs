@@ -89,8 +89,6 @@ pub fn h_add(domain: &ClassicalDomain, state: &HashSet<u32>, goal: &HashSet<u32>
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::domain::Facts;
-    use crate::task_network::PrimitiveAction;
 
     pub fn generate_domain() -> ClassicalDomain {
         let p1 = PrimitiveAction::new(

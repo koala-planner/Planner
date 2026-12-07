@@ -1,9 +1,7 @@
 #![allow(dead_code)]
 use std::collections::HashSet;
 
-use crate::task_network::PrimitiveAction;
-
-use super::Facts;
+use super::*;
 
 #[derive(Debug)]
 pub struct ClassicalDomain {

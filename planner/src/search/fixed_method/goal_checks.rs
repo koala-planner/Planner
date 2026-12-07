@@ -11,7 +11,7 @@ use crate::{
         acyclic_plan::{PolicyNode, PolicyOutput, StrongPolicy},
         AOStarSearch, HeuristicType, SearchResult,
     },
-    task_network::{PrimitiveAction, Task, HTN},
+    domain::{PrimitiveAction, Task, HTN},
 };
 use std::{
     cell::RefCell,

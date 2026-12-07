@@ -97,7 +97,6 @@ impl ConnectionLabel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{domain::DomainTasks, task_network::{Method, PrimitiveAction}};
     use std::collections::{BTreeSet, HashMap};
 
     #[test]

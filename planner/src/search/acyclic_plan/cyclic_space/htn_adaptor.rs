@@ -11,13 +11,12 @@ use crate::{
         progression::{progress, ConnectionLabel},
         HeuristicType,
     },
-    task_network::HTN,
+    domain::HTN,
 };
 
 use crate::relaxation::OutcomeDeterminizer;
 use crate::relaxation::RelaxedComposition;
 
-use super::*;
 enum CFCNode {
     /// Decision point: choose one decomposition or one action to fire.
     Or {
@@ -175,7 +174,7 @@ mod tests {
     use super::*;
     use crate::{
         domain::DomainTasks,
-        task_network::{CompoundTask, Method, PrimitiveAction, Task},
+        domain::{CompoundTask, Method, PrimitiveAction, Task},
     };
     use std::collections::{BTreeSet, HashMap};
 

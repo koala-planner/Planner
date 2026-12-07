@@ -6,7 +6,6 @@ mod domain;
 mod heuristics;
 mod relaxation;
 mod search;
-mod task_network;
 
 use crate::search::fixed_method::heuristic_factory;
 use crate::search::htn_andstar::TiebreakerKind;

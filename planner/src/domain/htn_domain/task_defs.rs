@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use crate::task_network::Method;
+use super::Method;
 
 use super::*;
 use std::cell::RefCell;

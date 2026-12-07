@@ -1,4 +1,7 @@
 mod definition;
+mod action;
+mod facts;
 
 pub use definition::ClassicalDomain;
-use super::*;
+pub use action::PrimitiveAction;
+pub use facts::Facts;

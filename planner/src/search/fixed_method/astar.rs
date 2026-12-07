@@ -4,7 +4,7 @@ use crate::{
     domain::FONDProblem,
     relaxation::RelaxedComposition,
     search::StrongPolicy,
-    task_network::HTN,
+    domain::HTN,
 };
 use priority_queue::PriorityQueue;
 use search_node::{AStarStatus, SearchNode};

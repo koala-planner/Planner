@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::domain::FONDProblem;
 use crate::relaxation::{OutcomeDeterminizer, RelaxedComposition};
-use crate::task_network::HTN;
+use crate::domain::HTN;
 
 pub use partial_policy::TiebreakerKind;
 use partial_policy::{
@@ -700,7 +700,7 @@ mod tests {
     use super::TiebreakerKind;
     use crate::domain::{DomainTasks, FONDProblem, Facts};
     use crate::search::{HeuristicType, SearchResult};
-    use crate::task_network::{CompoundTask, Method, PrimitiveAction, Task, HTN};
+    use crate::domain::{CompoundTask, Method, PrimitiveAction, Task, HTN};
     use std::collections::{BTreeSet, HashMap, HashSet};
     use std::rc::Rc;
 

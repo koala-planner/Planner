@@ -1,6 +1,6 @@
 use crate::heuristics::LandmarkCuts;
 use crate::search::progression::ConnectionLabel;
-use crate::task_network::HTN;
+use crate::domain::HTN;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -490,7 +490,6 @@ pub fn compute_reach_sig(view: &ReachView<'_>, f_value: f64, policy_size: usize)
 mod tests {
     use super::*;
     use crate::domain::DomainTasks;
-    use crate::task_network::HTN;
     use std::collections::{BTreeSet, HashMap};
 
     fn dummy_node(kind: NodeKind, cost_lower: f64) -> ReachNode {

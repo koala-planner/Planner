@@ -224,11 +224,6 @@ impl SearchGraph {
 mod tests {
     use std::collections::BTreeSet;
 
-    use crate::{
-        domain::DomainTasks,
-        task_network::{CompoundTask, PrimitiveAction, Task},
-    };
-
     use super::*;
     fn generate_tree() -> SearchGraph {
         let dummy_action = Task::Primitive(PrimitiveAction::new(

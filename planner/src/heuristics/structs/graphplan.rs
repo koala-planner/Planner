@@ -186,7 +186,7 @@ impl<'a> std::fmt::Display for GraphPlan<'a> {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{domain::Facts, task_network::PrimitiveAction};
+    use crate::{domain::Facts, domain::PrimitiveAction};
 
     pub fn generate_domain() -> ClassicalDomain {
         let p1 = PrimitiveAction::new(
