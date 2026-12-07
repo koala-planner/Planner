@@ -89,12 +89,12 @@ fn compute_hmax_event_driven(
 
     // Fire zero-precondition actions immediately (they add facts before any BFS step).
     for (idx, action) in domain.actions.iter().enumerate() {
-        if action.pre_cond.is_empty() && !action.add_effects.is_empty() {
+        if action.pre_cond.is_empty() && !action.effect.is_empty() {
             let act_cost = costs[idx];
             if act_cost == u32::MAX {
                 continue;
             }
-            for &eff in &action.add_effects[0] {
+            for &eff in action.effect[0].add.iter().flatten() {
                 let ei = eff as usize;
                 if ei < n_facts && act_cost < hmax[ei] {
                     hmax[ei] = act_cost;
@@ -123,7 +123,7 @@ fn compute_hmax_event_driven(
             precond_remaining[action_idx] -= 1;
             if precond_remaining[action_idx] == 0 {
                 let action = &domain.actions[action_idx];
-                if action.add_effects.is_empty() {
+                if action.effect.is_empty() {
                     continue;
                 }
                 let act_cost = costs[action_idx];
@@ -136,7 +136,7 @@ fn compute_hmax_event_driven(
                 } else {
                     act_cost.saturating_add(max_pre)
                 };
-                for &eff in &action.add_effects[0] {
+                for &eff in action.effect[0].add.iter().flatten() {
                     let ei = eff as usize;
                     if ei < n_facts && fact_val < hmax[ei] {
                         hmax[ei] = fact_val;
@@ -167,10 +167,10 @@ fn h_lmcut_core(
 
     let mut achievers: Vec<Vec<usize>> = vec![Vec::new(); n_facts];
     for (i, action) in domain.actions.iter().enumerate() {
-        if action.add_effects.is_empty() {
+        if action.effect.is_empty() {
             continue;
         }
-        for &f in &action.add_effects[0] {
+        for &f in action.effect[0].add.iter().flatten() {
             let fi = f as usize;
             if fi < n_facts {
                 achievers[fi].push(i);
@@ -248,7 +248,7 @@ fn h_lmcut_core(
         let mut cut: Vec<usize> = Vec::new();
         let mut cut_cost = u32::MAX;
         for (idx, action) in domain.actions.iter().enumerate() {
-            if costs[idx] == 0 || action.add_effects.is_empty() {
+            if costs[idx] == 0 || action.effect.is_empty() {
                 continue;
             }
             let act_hmax = action.pre_cond.iter().fold(0u32, |acc, &p| {
@@ -258,8 +258,10 @@ fn h_lmcut_core(
             if act_hmax != 0 {
                 continue;
             }
-            if action.add_effects[0]
+            if action.effect[0]
+                .add
                 .iter()
+                .flatten()
                 .any(|&f| (f as usize) < n_facts && z_zone[f as usize])
             {
                 cut.push(idx);

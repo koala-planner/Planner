@@ -8,9 +8,15 @@ pub struct PrimitiveAction {
     pub name: String,
     pub cost: u32,
     pub pre_cond: HashSet<u32>,
-    pub add_effects: Vec<HashSet<u32>>,
-    pub del_effects: Vec<HashSet<u32>>,
+    pub effect: Vec<Effect>,
     pub probabilities: Vec<f64>,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Effect {
+    pub cond: Vec<HashSet<u32>>,
+    pub add: Vec<HashSet<u32>>,
+    pub del: Vec<HashSet<u32>>,
 }
 
 impl PrimitiveAction {
@@ -27,14 +33,14 @@ impl PrimitiveAction {
             add_effects.len()
         };
         let probabilities = vec![1.0 / n as f64; n];
-        PrimitiveAction {
+        PrimitiveAction::new_with_probabilities(
             name,
             cost,
             pre_cond,
             add_effects,
             del_effects,
             probabilities,
-        }
+        )
     }
 
     pub fn new_with_probabilities(
@@ -45,18 +51,34 @@ impl PrimitiveAction {
         del_effects: Vec<HashSet<u32>>,
         probabilities: Vec<f64>,
     ) -> Self {
+        // zip would silently drop the outcomes that have no partner
+        assert_eq!(
+            add_effects.len(),
+            del_effects.len(),
+            "{}: every outcome needs an add set and a delete set",
+            name
+        );
+        // Each outcome is a single unconditional entry
+        let effect = add_effects
+            .into_iter()
+            .zip(del_effects)
+            .map(|(add, del)| Effect {
+                cond: vec![HashSet::new()],
+                add: vec![add],
+                del: vec![del],
+            })
+            .collect();
         PrimitiveAction {
             name,
             cost,
             pre_cond,
-            add_effects,
-            del_effects,
+            effect,
             probabilities,
         }
     }
 
     pub fn is_deterministic(&self) -> bool {
-        self.add_effects.len() < 2
+        self.effect.len() < 2
     }
 
     pub fn augment(
@@ -65,16 +87,19 @@ impl PrimitiveAction {
         del_extension: HashSet<u32>,
         precond_extension: HashSet<u32>,
     ) -> PrimitiveAction {
-        let mut new_add_effects = self.add_effects.clone();
-        let mut new_del_effects = self.del_effects.clone();
-        if new_add_effects.len() == 0 {
-            new_add_effects = vec![add_extension];
-            new_del_effects = vec![del_extension];
-        } else {
-            for (add, del) in new_add_effects.iter_mut().zip(new_del_effects.iter_mut()) {
-                add.extend(add_extension.clone());
-                del.extend(del_extension.clone());
-            }
+        let mut new_effect = self.effect.clone();
+        if new_effect.is_empty() {
+            new_effect.push(Effect {
+                cond: vec![],
+                add: vec![],
+                del: vec![],
+            });
+        }
+        // The extension holds unconditionally in every outcome
+        for outcome in new_effect.iter_mut() {
+            outcome.cond.push(HashSet::new());
+            outcome.add.push(add_extension.clone());
+            outcome.del.push(del_extension.clone());
         }
         let mut new_precond = self.pre_cond.clone();
         new_precond.extend(precond_extension);
@@ -82,24 +107,23 @@ impl PrimitiveAction {
             name: self.name.clone(),
             cost: self.cost,
             pre_cond: new_precond,
-            add_effects: new_add_effects,
-            del_effects: new_del_effects,
+            effect: new_effect,
             probabilities: self.probabilities.clone(),
         }
     }
 
     pub fn delete_relax(&self) -> PrimitiveAction {
-        let n_effects = self.add_effects.len() as u32;
-        let mut new_del_effects = vec![];
-        for _i in 0..n_effects {
-            new_del_effects.push(HashSet::new());
+        let mut new_effect = self.effect.clone();
+        for outcome in new_effect.iter_mut() {
+            for del in outcome.del.iter_mut() {
+                del.clear();
+            }
         }
         PrimitiveAction {
             name: self.name.clone() + "__delete_relaxed",
             cost: self.cost,
             pre_cond: self.pre_cond.clone(),
-            add_effects: self.add_effects.clone(),
-            del_effects: new_del_effects,
+            effect: new_effect,
             probabilities: self.probabilities.clone(),
         }
     }
@@ -107,18 +131,12 @@ impl PrimitiveAction {
     pub fn determinize(&self) -> Vec<PrimitiveAction> {
         let mut result = vec![];
         let mut counter = 0;
-        for ((add, del), prob) in self
-            .add_effects
-            .iter()
-            .zip(self.del_effects.iter())
-            .zip(self.probabilities.iter())
-        {
+        for (outcome, prob) in self.effect.iter().zip(self.probabilities.iter()) {
             let new_action = PrimitiveAction {
                 name: self.name.clone() + "__determinized_" + &counter.to_string(),
                 cost: self.cost,
                 pre_cond: self.pre_cond.clone(),
-                add_effects: vec![add.clone()],
-                del_effects: vec![del.clone()],
+                effect: vec![outcome.clone()],
                 probabilities: vec![*prob],
             };
             result.push(new_action);
@@ -141,17 +159,22 @@ impl Applicability for PrimitiveAction {
     fn transition(&self, state: &HashSet<u32>) -> Vec<HashSet<u32>> {
         let mut new_states = Vec::new();
         // Action does not have any effect
-        if self.add_effects.len() == 0 {
+        if self.effect.len() == 0 {
             return vec![state.clone()];
         }
-        for (add_eff, del_eff) in self.add_effects.iter().zip(self.del_effects.iter()) {
-            let mut new_state: HashSet<u32> = state
-                .iter()
-                .cloned()
-                .filter(|x| !del_eff.contains(x))
-                .collect();
-            for add in add_eff.iter() {
-                new_state.insert(add.clone());
+        for outcome in self.effect.iter() {
+            let mut new_state = state.clone();
+            for (cond, del) in outcome.cond.iter().zip(outcome.del.iter()) {
+                if cond.is_subset(state) {
+                    for fact in del.iter() {
+                        new_state.remove(fact);
+                    }
+                }
+            }
+            for (cond, add) in outcome.cond.iter().zip(outcome.add.iter()) {
+                if cond.is_subset(state) {
+                    new_state.extend(add.iter());
+                }
             }
             new_states.push(new_state)
         }

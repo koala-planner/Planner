@@ -72,7 +72,7 @@ fn plan_length(domain: &ClassicalDomain, graphplan: GraphPlan, goal_state: &Hash
 
             // Mark all effects: at layer_off (prevents re-selection as goal at this layer)
             // and at prev_off (prevents re-adding as subgoal for other goals at this layer).
-            for &add in &min_action.add_effects[0] {
+            for &add in min_action.effect[0].add.iter().flatten() {
                 let ai = add as usize;
                 if ai < n_facts {
                     marks[layer_off + ai] = true;

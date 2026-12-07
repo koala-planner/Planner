@@ -76,10 +76,10 @@ impl<'a> GraphPlan<'a> {
                     layer_to_actions.entry(action_layer).or_default().push(action_idx);
                     let new_fact_layer = action_layer + 1;
                     let action = &domain.actions[action_idx];
-                    if action.add_effects.is_empty() {
+                    if action.effect.is_empty() {
                         continue;
                     }
-                    for &effect in &action.add_effects[0] {
+                    for &effect in action.effect[0].add.iter().flatten() {
                         let ei = effect as usize;
                         if ei < n_facts {
                             effect_to_actions[ei].push(action_idx);
@@ -256,7 +256,7 @@ mod test {
     #[test]
     pub fn termination_test() {
         let mut domain = generate_domain();
-        domain.actions[3].add_effects = vec![];
+        domain.actions[3].effect = vec![];
         let graphplan = GraphPlan::build_graph(&domain, &HashSet::from([0]), &HashSet::from([4]));
         assert_eq!(graphplan.is_none(), true);
     }

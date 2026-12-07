@@ -47,7 +47,7 @@ impl RelaxedComposition {
                 if let Task::Primitive(prim) = &*task.borrow() {
                     if !prim.is_deterministic() {
                         let base = prim.name.clone() + "__determinized";
-                        let n_effects = prim.add_effects.len() as u32;
+                        let n_effects = prim.effect.len() as u32;
                         for i in 0..n_effects {
                             let name = base.clone() + "_" + &i.to_string() + "_reachable";
                             fact_ids.push(classic_domain.facts.get_id(&name));
@@ -100,14 +100,16 @@ impl RelaxedComposition {
                     }
                 }
                 Task::Primitive(p) => {
-                    if p.add_effects.len() > 1 {
+                    if p.effect.len() > 1 {
                         panic!("Relaxation assumes an all outcome determinized FOND problem");
                     }
                     // action executed effect
                     let mut add_effects = HashSet::from([facts.get_id(&p.name)]);
-                    // canonical effects
-                    if p.add_effects.len() == 1 {
-                        add_effects.extend(p.add_effects[0].clone());
+                    let mut del_effects = HashSet::new();
+                    // canonical effects, every conditional effect is assumed to fire
+                    if p.effect.len() == 1 {
+                        add_effects.extend(p.effect[0].add.iter().flatten());
+                        del_effects.extend(p.effect[0].del.iter().flatten());
                     }
                     if p.name.contains("__determinized_") {
                         let re = Regex::new(r"__determinized_[0-9]+").unwrap();
@@ -123,7 +125,7 @@ impl RelaxedComposition {
                         p.cost,
                         preconds,
                         vec![add_effects],
-                        p.del_effects.clone(),
+                        vec![del_effects],
                         p.probabilities.clone(),
                     );
                     result.push(new_action);
@@ -278,7 +280,7 @@ mod tests {
                 name = name.replace("_m", "");
             }
             let effect_id = encoded.facts.get_id(&name);
-            assert_eq!(action.add_effects[0].contains(&effect_id), true);
+            assert_eq!(action.effect[0].add[0].contains(&effect_id), true);
             if !flag {
                 let precond_id = encoded.facts.get_id(&(name + "_reachable"));
                 assert_eq!(action.pre_cond.contains(&precond_id), true);

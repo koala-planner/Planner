@@ -26,9 +26,9 @@ pub fn h_add(domain: &ClassicalDomain, state: &HashSet<u32>, goal: &HashSet<u32>
 
     // Fire zero-precondition actions immediately (applicable from any state)
     for (_, action) in domain.actions.iter().enumerate() {
-        if action.pre_cond.is_empty() && !action.add_effects.is_empty() {
+        if action.pre_cond.is_empty() && !action.effect.is_empty() {
             let weight = 1u32;
-            for &effect in action.add_effects[0].iter() {
+            for &effect in action.effect[0].add.iter().flatten() {
                 let ei = effect as usize;
                 if ei < n_facts && fact_cost[ei] == u32::MAX {
                     fact_cost[ei] = weight;
@@ -56,11 +56,11 @@ pub fn h_add(domain: &ClassicalDomain, state: &HashSet<u32>, goal: &HashSet<u32>
                 precond_remaining[action_idx] -= 1;
                 if precond_remaining[action_idx] == 0 {
                     let action = &domain.actions[action_idx];
-                    if action.add_effects.is_empty() {
+                    if action.effect.is_empty() {
                         continue;
                     }
                     let weight = 1 + precond_cost_sum[action_idx];
-                    for &effect in action.add_effects[0].iter() {
+                    for &effect in action.effect[0].add.iter().flatten() {
                         let ei = effect as usize;
                         if ei < n_facts && fact_cost[ei] == u32::MAX {
                             fact_cost[ei] = weight;
