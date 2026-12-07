@@ -112,6 +112,7 @@ name = "planner"
 version = "0.1.0"
 dependencies = [
  "bit-vec",
+ "indexmap",
  "petgraph",
  "rand",
  "regex",

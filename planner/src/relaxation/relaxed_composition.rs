@@ -19,7 +19,7 @@ impl RelaxedComposition {
         // top down encoding
         let tasks = domain.tasks.get_all_tasks();
         let top_down_facts = tasks.iter().map(|x| x.borrow().get_name()).collect();
-        new_facts = new_facts.extend(top_down_facts);
+        new_facts.extend(top_down_facts);
         // bottom-up encoding
         let bottom_up_facts: Vec<String> = domain
             .tasks
@@ -28,7 +28,7 @@ impl RelaxedComposition {
             .filter(|x| x.borrow().is_primitive())
             .map(|x| x.borrow().get_name() + "_reachable")
             .collect();
-        new_facts = new_facts.extend(bottom_up_facts);
+        new_facts.extend(bottom_up_facts);
 
         let new_actions = RelaxedComposition::encode(&domain, &new_facts);
         let classic_domain = ClassicalDomain::new(new_facts, new_actions);
