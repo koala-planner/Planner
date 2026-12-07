@@ -3,7 +3,7 @@ use search_space::SearchSpace;
 
 use super::*;
 use crate::{
-    domain_description::FONDProblem,
+    domain::FONDProblem,
     relaxation::RelaxedComposition,
     task_network::{Applicability, Task, HTN},
 };

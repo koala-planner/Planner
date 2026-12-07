@@ -1,13 +1,13 @@
 #![allow(dead_code)]
 use h_type::HeuristicType;
 
-use crate::domain_description::Facts;
+use crate::domain::Facts;
 use crate::relaxation::OutcomeDeterminizer;
 use std::collections::{HashMap, HashSet};
 use std::vec;
 
 use super::*;
-use crate::domain_description::FONDProblem;
+use crate::domain::FONDProblem;
 use crate::relaxation::RelaxedComposition;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -231,7 +231,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use crate::{
-        domain_description::DomainTasks,
+        domain::DomainTasks,
         task_network::{CompoundTask, PrimitiveAction, Task},
     };
 

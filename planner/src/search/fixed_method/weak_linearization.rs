@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use super::search_node::SearchNode;
-use crate::{domain_description::FONDProblem, task_network::HTN};
+use crate::{domain::FONDProblem, task_network::HTN};
 use std::{
     cell::RefCell,
     collections::HashSet,

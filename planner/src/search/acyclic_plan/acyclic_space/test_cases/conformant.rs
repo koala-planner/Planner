@@ -1,4 +1,4 @@
-use crate::domain_description::FONDProblem;
+use crate::domain::FONDProblem;
 use crate::search::acyclic_plan::acyclic_space::AOStarSearch;
 use crate::task_network::{PrimitiveAction, Task, HTN};
 use std::collections::{HashMap, HashSet};
@@ -7,7 +7,7 @@ use std::rc::Rc;
 #[cfg(test)]
 #[test]
 pub fn conformant_test() {
-    use crate::domain_description::{DomainTasks, Facts};
+    use crate::domain::{DomainTasks, Facts};
     use std::collections::BTreeSet;
 
     let p1 = Task::Primitive(PrimitiveAction::new(

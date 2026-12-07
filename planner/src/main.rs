@@ -2,7 +2,7 @@ use std::env;
 
 extern crate bit_vec;
 
-mod domain_description;
+mod domain;
 mod heuristics;
 mod relaxation;
 mod search;
@@ -11,7 +11,7 @@ mod task_network;
 use crate::search::fixed_method::heuristic_factory;
 use crate::search::htn_andstar::TiebreakerKind;
 use crate::search::{HeuristicType, SearchResult};
-use domain_description::{read_json_domain, FONDProblem};
+use domain::{read_json_domain, FONDProblem};
 use search::{
     astar::AStarResult,
     goal_checks::is_goal_strong_od,

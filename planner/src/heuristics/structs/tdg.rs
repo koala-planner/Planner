@@ -198,7 +198,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        domain_description::{DomainTasks, FONDProblem, Facts},
+        domain::{DomainTasks, FONDProblem, Facts},
         task_network::{CompoundTask, HTN, Method, PrimitiveAction, Task},
     };
     #[test]

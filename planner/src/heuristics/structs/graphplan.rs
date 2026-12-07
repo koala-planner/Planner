@@ -1,5 +1,5 @@
 #![allow(dead_code, unused_must_use)]
-use crate::domain_description::ClassicalDomain;
+use crate::domain::ClassicalDomain;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Debug, Clone)]
@@ -186,7 +186,7 @@ impl<'a> std::fmt::Display for GraphPlan<'a> {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{domain_description::Facts, task_network::PrimitiveAction};
+    use crate::{domain::Facts, task_network::PrimitiveAction};
 
     pub fn generate_domain() -> ClassicalDomain {
         let p1 = PrimitiveAction::new(

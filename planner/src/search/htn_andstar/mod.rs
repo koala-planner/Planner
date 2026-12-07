@@ -5,7 +5,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::domain_description::FONDProblem;
+use crate::domain::FONDProblem;
 use crate::relaxation::{OutcomeDeterminizer, RelaxedComposition};
 use crate::task_network::HTN;
 
@@ -698,7 +698,7 @@ fn make_stats(explored: u32, start_time: Instant, prob: Option<f64>) -> SearchSt
 mod tests {
     use super::run;
     use super::TiebreakerKind;
-    use crate::domain_description::{DomainTasks, FONDProblem, Facts};
+    use crate::domain::{DomainTasks, FONDProblem, Facts};
     use crate::search::{HeuristicType, SearchResult};
     use crate::task_network::{CompoundTask, Method, PrimitiveAction, Task, HTN};
     use std::collections::{BTreeSet, HashMap, HashSet};

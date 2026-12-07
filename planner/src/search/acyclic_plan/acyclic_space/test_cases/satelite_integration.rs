@@ -1,4 +1,4 @@
-use crate::domain_description::read_json_domain;
+use crate::domain::read_json_domain;
 use crate::search::acyclic_plan::acyclic_space;
 
 #[test]

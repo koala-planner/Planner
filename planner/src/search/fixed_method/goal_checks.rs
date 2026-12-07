@@ -6,7 +6,7 @@ use weak_linearization::WeakLinearization;
 use super::astar::{CustomStatistic, CustomStatistics};
 use super::*;
 use crate::{
-    domain_description::FONDProblem,
+    domain::FONDProblem,
     search::{
         acyclic_plan::{PolicyNode, PolicyOutput, StrongPolicy},
         AOStarSearch, HeuristicType, SearchResult,

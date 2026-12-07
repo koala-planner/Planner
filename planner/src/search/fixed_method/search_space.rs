@@ -3,7 +3,7 @@ use search_node::{AStarStatus, Edge, SearchNode};
 
 use super::*;
 use crate::{
-    domain_description::FONDProblem,
+    domain::FONDProblem,
     relaxation::{OutcomeDeterminizer, RelaxedComposition},
     task_network::HTN,
 };

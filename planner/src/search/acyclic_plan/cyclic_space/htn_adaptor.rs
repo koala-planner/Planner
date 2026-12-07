@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    domain_description::FONDProblem,
+    domain::FONDProblem,
     heuristics::*,
     search::{
         acyclic_plan::cyclic_space::cfc_rev::{cfc_rev, INode, NodeType},
@@ -174,7 +174,7 @@ pub fn find_strong_sol(problem: &FONDProblem, h_type: HeuristicType) -> f32 {
 mod tests {
     use super::*;
     use crate::{
-        domain_description::DomainTasks,
+        domain::DomainTasks,
         task_network::{CompoundTask, Method, PrimitiveAction, Task},
     };
     use std::collections::{BTreeSet, HashMap};

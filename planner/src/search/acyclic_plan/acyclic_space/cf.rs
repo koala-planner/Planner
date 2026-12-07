@@ -1,4 +1,4 @@
-use crate::domain_description::FONDProblem;
+use crate::domain::FONDProblem;
 
 use super::{HeuristicType, SearchGraph, SearchResult, SearchStats};
 use std::time::Instant;

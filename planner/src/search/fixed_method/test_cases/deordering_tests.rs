@@ -2,7 +2,7 @@
 use super::super::astar::{a_star_search, AStarResult};
 use super::super::goal_checks::*;
 use super::super::*;
-use crate::domain_description::{Facts, FONDProblem};
+use crate::domain::{Facts, FONDProblem};
 use search_node::get_successors_systematic;
 use std::collections::{BTreeSet, HashMap, HashSet};
 

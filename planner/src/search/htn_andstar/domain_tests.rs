@@ -7,7 +7,7 @@
 mod tests {
     use super::super::run;
     use super::super::TiebreakerKind;
-    use crate::domain_description::read_json_domain;
+    use crate::domain::read_json_domain;
     use crate::search::{HeuristicType, SearchResult};
 
 

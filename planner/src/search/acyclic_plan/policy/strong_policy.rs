@@ -3,7 +3,7 @@ use std::{
     vec,
 };
 
-use crate::domain_description::Facts;
+use crate::domain::Facts;
 
 use super::*;
 

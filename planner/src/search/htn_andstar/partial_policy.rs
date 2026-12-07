@@ -489,7 +489,7 @@ pub fn compute_reach_sig(view: &ReachView<'_>, f_value: f64, policy_size: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain_description::DomainTasks;
+    use crate::domain::DomainTasks;
     use crate::task_network::HTN;
     use std::collections::{BTreeSet, HashMap};
 

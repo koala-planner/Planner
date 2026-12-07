@@ -1,6 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 
-use crate::domain_description::ClassicalDomain;
+use crate::domain::ClassicalDomain;
 
 /// A landmark cut: the set of action indices in the cut, and the cost deducted.
 pub type LandmarkCuts = Vec<(Vec<usize>, u32)>;
@@ -282,7 +282,7 @@ fn h_lmcut_core(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain_description::{ClassicalDomain, Facts};
+    use crate::domain::{ClassicalDomain, Facts};
     use crate::task_network::PrimitiveAction;
 
     fn chain_domain() -> ClassicalDomain {

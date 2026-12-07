@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::domain_description::ClassicalDomain;
+use crate::domain::ClassicalDomain;
 use crate::relaxation::RelaxedComposition;
 use crate::task_network::HTN;
 

@@ -1,7 +1,7 @@
 mod classical;
 mod structs;
 
-use crate::domain_description::{ClassicalDomain, DomainTasks};
+use crate::domain::{ClassicalDomain, DomainTasks};
 use crate::task_network::{Task, HTN};
 pub use structs::TDG;
 

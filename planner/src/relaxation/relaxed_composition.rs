@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use super::TDG;
-use crate::domain_description::{ClassicalDomain, Facts};
+use crate::domain::{ClassicalDomain, Facts};
 use crate::task_network::{PrimitiveAction, Task};
-use crate::domain_description::FONDProblem;
+use crate::domain::FONDProblem;
 use regex::Regex;
 
 #[derive(Debug)]
@@ -151,7 +151,7 @@ impl RelaxedComposition {
 mod tests {
     use crate::task_network::{CompoundTask, HTN, Method};
     use super::*;
-    use crate::domain_description::DomainTasks;
+    use crate::domain::DomainTasks;
     use std::cell::RefCell;
     use std::collections::{BTreeSet, HashMap};
     use std::rc::Rc;

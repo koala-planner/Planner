@@ -1,6 +1,6 @@
 use super::{CompoundTask, PrimitiveAction, Task, HTN};
 use crate::{
-    domain_description::{DomainTasks, FONDProblem},
+    domain::{DomainTasks, FONDProblem},
     task_network::Method,
 };
 use std::{
@@ -194,7 +194,7 @@ impl OutcomeDeterminizer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain_description::Facts;
+    use crate::domain::Facts;
     use std::collections::HashSet;
 
     #[test]

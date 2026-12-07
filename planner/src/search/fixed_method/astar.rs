@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_must_use)]
 use super::*;
 use crate::{
-    domain_description::FONDProblem,
+    domain::FONDProblem,
     relaxation::RelaxedComposition,
     search::StrongPolicy,
     task_network::HTN,

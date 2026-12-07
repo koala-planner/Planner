@@ -1,4 +1,4 @@
-use crate::domain_description::FONDProblem;
+use crate::domain::FONDProblem;
 use crate::search::acyclic_plan::acyclic_space::AOStarSearch;
 use crate::task_network::{CompoundTask, Method, PrimitiveAction, Task, HTN};
 use std::collections::{HashMap, HashSet};
@@ -9,7 +9,7 @@ use std::rc::Rc;
 pub fn decomposition_test() {
     use std::collections::BTreeSet;
 
-    use crate::domain_description::{DomainTasks, Facts};
+    use crate::domain::{DomainTasks, Facts};
 
     let p1 = Task::Primitive(PrimitiveAction::new(
         "P1".to_string(),
