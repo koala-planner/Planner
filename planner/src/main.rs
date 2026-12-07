@@ -61,9 +61,13 @@ fn main() {
                 println!("Running fixed method solver");
                 fixed_method(&problem, heuristic_factory::create_function_with_heuristic(h_type.as_classical_fn()))
             }
-            "--flexible" => {
+            "--flexible-acyclic" => {
                 println!("Running AO* flexible solver");
                 ao_star(&problem, h_type)
+            }
+            "--flexible-cyclic" => {
+                println!("Running CFC_REV* flexible solver");
+                cfc_rev_star(&problem, h_type)
             }
             "--andstar-fond" => {
                 println!("Running HTN-AND* FOND solver (min-cost)");
@@ -78,6 +82,22 @@ fn main() {
         },
         None => ao_star(&problem, h_type),
     }
+}
+
+fn cfc_rev_star(problem: &FONDProblem, h_type: HeuristicType) {
+    let cost = search::find_strong_sol(problem, h_type);
+    print!("{}", cost);
+    // print!("{}", stats);
+    // match solution {
+    //     SearchResult::Success(policy) => {
+    //         println!("makespan: {}", policy.makespan);
+    //         println!("policy entries: {}", policy.transitions.len());
+    //         print!("{}", policy);
+    //     }
+    //     SearchResult::NoSolution => {
+    //         println!("Problem has no solution");
+    //     }
+    // }
 }
 
 fn ao_star(problem: &FONDProblem, h_type: HeuristicType) {
