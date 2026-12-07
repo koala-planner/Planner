@@ -1,5 +1,5 @@
 
-use crate::task_network::network::HTN;
+use crate::task_network::tn::HTN;
 
 #[derive(Debug, Clone)]
 pub struct Method {

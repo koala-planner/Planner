@@ -6,7 +6,7 @@ mod progression;
 mod search_graph;
 mod search_stats;
 
-use super::task_network::{Applicability, CompoundTask, Task, HTN};
+use super::task_network::{CompoundTask, Task, HTN};
 pub use acyclic_plan::*;
 pub use fixed_method::*;
 pub use h_type::HeuristicType;

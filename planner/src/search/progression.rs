@@ -3,6 +3,7 @@ use std::{
     rc::Rc,
 };
 use super::*;
+use crate::domain::Applicability;
 
 pub fn progress(tn: Rc<HTN>, state: Rc<HashSet<u32>>) -> Vec<NodeExpansion> {
     if tn.is_goal() {

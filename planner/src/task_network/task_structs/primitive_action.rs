@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 use std::collections::HashSet;
 
-use crate::task_network::applicability::Applicability;
+use crate::domain::Applicability;
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct PrimitiveAction {

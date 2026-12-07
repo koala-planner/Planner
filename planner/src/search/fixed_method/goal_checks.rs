@@ -6,12 +6,12 @@ use weak_linearization::WeakLinearization;
 use super::astar::{CustomStatistic, CustomStatistics};
 use super::*;
 use crate::{
-    domain::FONDProblem,
+    domain::{FONDProblem,Applicability},
     search::{
         acyclic_plan::{PolicyNode, PolicyOutput, StrongPolicy},
         AOStarSearch, HeuristicType, SearchResult,
     },
-    task_network::{Applicability, PrimitiveAction, Task, HTN},
+    task_network::{PrimitiveAction, Task, HTN},
 };
 use std::{
     cell::RefCell,

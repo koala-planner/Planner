@@ -3,9 +3,9 @@ use search_space::SearchSpace;
 
 use super::*;
 use crate::{
-    domain::FONDProblem,
+    domain::{FONDProblem, Applicability},
     relaxation::RelaxedComposition,
-    task_network::{Applicability, Task, HTN},
+    task_network::{Task, HTN},
 };
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

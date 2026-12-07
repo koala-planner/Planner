@@ -1,8 +1,5 @@
-mod applicability;
-mod network;
+mod tn;
 mod task_structs;
 
-
-pub use network::HTN;
+pub use tn::HTN;
 pub use task_structs::{CompoundTask, Task, Method, PrimitiveAction};
-pub use applicability::Applicability;
