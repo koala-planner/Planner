@@ -1,8 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::node::{Choice, Graph, Node};
-use super::policy_iteration::Bound;
+use super::node::{Bound, Choice, Graph, Node};
 use super::search::HARP;
 use crate::domain::*;
 use crate::search::progression::ConnectionLabel;
@@ -225,4 +224,61 @@ fn figure_policy_iteration() {
     // For the upper bound the open node n5 counts as a goal, so n3 keeps m3
     assert_eq!(graph.policy_iteration(&[N1, N3], Bound::Hi), vec![Some(0), Some(0)]);
     assert!(close(graph.nodes[N1].hi, 0.9) && close(graph.nodes[N3].hi, 1.0));
+}
+
+/// Panel (c) of Figure 1: Revise(n4), after the probe has found the goal.
+#[test]
+fn figure_revise() {
+    let mut graph = figure_graph();
+    graph.revise(N4);
+    let nodes = &graph.nodes;
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+
+    // The lower bounds of C1 to C5
+    assert_eq!(nodes[N4].lo, 1.0);
+    assert!(close(nodes[N1].lo, 6.0 / 7.0) && close(nodes[N3].lo, 6.0 / 7.0));
+    assert!(close(nodes[R1].lo, 0.7) && close(nodes[N2].lo, 0.7));
+    assert!(close(nodes[N0].lo, 6.0 / 7.0));
+    // No upper bound has changed, so only n4 is solved
+    for n in [N0, N1, N2, N3, N4, R1] {
+        assert_eq!((nodes[n].hi, nodes[n].solved), (1.0, n == N4));
+    }
+    // The best policy takes m1 at n0 and retry at n3
+    assert_eq!((nodes[N0].best, nodes[N3].best), (Some(0), Some(1)));
+    // n5 and r2 are not ancestors of n4 and are only read
+    for n in [N5, R2] {
+        assert_eq!((nodes[n].lo, nodes[n].hi, nodes[n].best), (0.0, 1.0, None));
+    }
+}
+
+/// Panel (b) of Figure 1: the probe from n2. In the planning problem the goal
+/// is one step further below n4 than in the figure, so the probe expands the
+/// network of m3 as well.
+#[test]
+fn figure_rollout() {
+    let problem = figure_problem();
+    let mut harp = HARP::new(&problem, HeuristicType::HFF);
+
+    // Panel (a): n0, n1 and n3 are expanded, by probes of a single node
+    harp.rollout(0, 1);
+    let n1 = choice(&harp, 0, "m1").outcomes[0].0;
+    let n2 = choice(&harp, 0, "m2").outcomes[0].0;
+    harp.rollout(n1, 1);
+    let a = choice(&harp, n1, "a").outcomes.clone();
+    let (n4, n3) = (a[0].0, a[1].0);
+    harp.rollout(n3, 1);
+    assert_eq!(harp.closed, HashSet::from([0, n1, n3]));
+    assert_eq!((harp.graph.nodes[0].lo, harp.graph.nodes[0].hi), (0.0, 1.0));
+
+    // The probe expands n2, r1, n4 and the network of m3, where it finds the
+    // goal. The revision that follows settles the value of the root.
+    harp.rollout(n2, 100);
+    let r1 = choice(&harp, n2, "mB").outcomes[0].0;
+    let last = choice(&harp, n4, "m3").outcomes[0].0;
+    assert_eq!(harp.closed, HashSet::from([0, n1, n3, n2, r1, n4, last]));
+    let root = &harp.graph.nodes[0];
+    assert!((root.lo - 6.0 / 7.0).abs() < 1e-6 && root.solved);
+    // Only the network of retry below n4 is still open
+    assert_eq!(harp.n_open, 1);
+    assert_eq!(harp.pop_f(), Some(choice(&harp, n4, "retry").outcomes[0].0));
 }

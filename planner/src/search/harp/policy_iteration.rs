@@ -2,14 +2,7 @@ use std::collections::HashMap;
 
 use nalgebra::{DMatrix, DVector};
 
-use super::node::Graph;
-
-/// One of the two bounds of a search node.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Bound {
-    Lo,
-    Hi,
-}
+use super::node::{Bound, Graph};
 
 /// A choice replaces the current one only if it is better by more than this.
 /// The values are computed in floating point, so without a margin two equally
@@ -27,10 +20,7 @@ impl Graph {
         // Where each node of the component is in `c`
         let position: HashMap<usize, usize> = c.iter().enumerate().map(|(i, &n)| (n, i)).collect();
         // V(n') of a successor outside the component (Lines 4-5)
-        let outside = |n: usize| match x {
-            Bound::Lo => self.nodes[n].lo as f64,
-            Bound::Hi => self.nodes[n].hi as f64,
-        };
+        let outside = |n: usize| self.nodes[n].bound(x) as f64;
         // Lines 1-3
         let mut pi: Vec<Option<usize>> = c
             .iter()
