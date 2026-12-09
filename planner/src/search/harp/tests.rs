@@ -1,7 +1,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::node::Choice;
+use super::node::{Choice, Graph, Node};
+use super::policy_iteration::Bound;
 use super::search::HARP;
 use crate::domain::*;
 use crate::search::progression::ConnectionLabel;
@@ -87,6 +88,65 @@ fn figure_problem() -> FONDProblem {
     }
 }
 
+// The nodes of Figure 1 under their names in the figure; `DEAD` is ⊥
+const N0: usize = 0;
+const N1: usize = 1;
+const N2: usize = 2;
+const N3: usize = 3;
+const N4: usize = 4;
+const N5: usize = 5;
+const DEAD: usize = 6;
+const G: usize = 7;
+const R1: usize = 8;
+const R2: usize = 9;
+
+/// Figure 1 of the paper exactly as it is drawn
+fn figure_graph() -> Graph {
+    let mut graph = Graph { nodes: vec![], tns: vec![], states: vec![] };
+    for n in 0..10 {
+        let (lo, hi) = match n {
+            DEAD => (0.0, 0.0),
+            G => (1.0, 1.0),
+            _ => (0.0, 1.0),
+        };
+        graph.nodes.push(Node {
+            tn: 0,
+            state: 0,
+            reach: 1.0,
+            lo,
+            hi,
+            depth: 0,
+            parents: vec![],
+            best: None,
+            solved: lo == hi,
+            h: 0.0,
+            choices: vec![],
+        });
+    }
+    // The figure names only some of the methods and none of the actions
+    let method = |name: &str| ConnectionLabel::Decomposition(String::new(), name.into());
+    let action = || ConnectionLabel::Execution(String::new(), 1);
+    let choices = [
+        (N0, method("m1"), vec![(N1, 1.0)]),
+        (N0, method("m2"), vec![(N2, 1.0)]),
+        (N1, action(), vec![(N4, 0.6), (N3, 0.3), (DEAD, 0.1)]),
+        (N3, method("m3"), vec![(N5, 1.0)]),
+        (N3, method("retry"), vec![(N1, 1.0)]),
+        (N2, method(""), vec![(R1, 1.0)]),
+        (R1, action(), vec![(N4, 0.7), (R2, 0.3)]),
+        (N4, method(""), vec![(G, 1.0)]),
+    ];
+    for (n, label, outcomes) in choices {
+        for &(successor, _) in &outcomes {
+            if !graph.nodes[successor].parents.contains(&n) {
+                graph.nodes[successor].parents.push(n);
+            }
+        }
+        graph.nodes[n].choices.push(Choice { label, outcomes });
+    }
+    graph
+}
+
 /// The choice of node `n` that applies the method, or executes the action,
 /// called `name`.
 fn choice<'a>(harp: &'a HARP, n: usize, name: &str) -> &'a Choice {
@@ -145,4 +205,24 @@ fn figure_expansion() {
     harp.expand(r1);
     assert_eq!(choice(&harp, r1, "d").outcomes, vec![(n4, 0.7), (dead, 0.3)]);
     assert_eq!(harp.graph.nodes[n4].reach, 0.7);
+}
+
+/// Panel (d) of Figure 1: the lower bound of C2 = {n1, n3}.
+#[test]
+fn figure_policy_iteration() {
+    let mut graph = figure_graph();
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+
+    // C1 = {n4} is revised before C2, and gives n4 the lower bound 1
+    assert_eq!(graph.policy_iteration(&[N4], Bound::Lo), vec![Some(0)]);
+    assert_eq!(graph.nodes[N4].lo, 1.0);
+
+    // n3 starts with m3, which leaves it at 0 and n1 at .6. This makes retry
+    // better, and with retry both nodes are worth 6/7.
+    assert_eq!(graph.policy_iteration(&[N1, N3], Bound::Lo), vec![Some(0), Some(1)]);
+    assert!(close(graph.nodes[N1].lo, 6.0 / 7.0) && close(graph.nodes[N3].lo, 6.0 / 7.0));
+
+    // For the upper bound the open node n5 counts as a goal, so n3 keeps m3
+    assert_eq!(graph.policy_iteration(&[N1, N3], Bound::Hi), vec![Some(0), Some(0)]);
+    assert!(close(graph.nodes[N1].hi, 0.9) && close(graph.nodes[N3].hi, 1.0));
 }
