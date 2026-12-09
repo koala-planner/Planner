@@ -1,14 +1,16 @@
-use std::{collections::HashSet, rc::Rc};
+use std::collections::HashSet;
 
 use crate::domain::HTN;
 use crate::search::progression::ConnectionLabel;
 
 /// A search node (Definition 11).
 pub struct Node {
-    pub tn: Rc<HTN>,
-    pub state: Rc<HashSet<u32>>,
+    /// The task network and the state, as indices into `Graph::tns` and
+    /// `Graph::states`
+    pub tn: u32,
+    pub state: u32,
     /// Largest probability of a path from the root to this node found so far
-    pub reach: f64,
+    pub reach: f32,
     /// Lower and upper bound on the success probability achievable from here
     pub lo: f32,
     pub hi: f32,
@@ -25,6 +27,14 @@ pub struct Node {
     pub choices: Vec<Choice>,
 }
 
+impl Node {
+    /// f(n) = reach · (hi − lo) / (1 + h). A dead end has hi = lo, so its
+    /// infinite h needs no special case: the value is 0.
+    pub fn f(&self) -> f32 {
+        self.reach * (self.hi - self.lo) / (1.0 + self.h)
+    }
+}
+
 /// One element of prog(tn, state): a method, or an action with all its outcomes.
 pub struct Choice {
     pub label: ConnectionLabel,
@@ -32,8 +42,12 @@ pub struct Choice {
     pub outcomes: Vec<(usize, f64)>,
 }
 
-/// The explored part of the search space.
+/// The explored part of the search space, which owns all of its data.
 /// Nodes refer to each other by their index in `nodes`; the root is 0.
 pub struct Graph {
     pub nodes: Vec<Node>,
+    /// Every task network of the nodes once, up to isomorphism
+    pub tns: Vec<HTN>,
+    /// Every state of the nodes once
+    pub states: Vec<HashSet<u32>>,
 }
