@@ -1,10 +1,13 @@
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use std::time::Instant;
 
-use super::node::Graph;
+use super::node::{Graph, EPS};
 use crate::domain::FONDProblem;
 use crate::relaxation::{OutcomeDeterminizer, RelaxedComposition};
-use crate::search::{HeuristicType, Policy};
+use crate::search::progression::ConnectionLabel;
+use crate::search::{HeuristicType, Policy, PolicyNode, PolicyOutput, SearchStats};
 
 pub struct HARPParams {
     /// λ: the success probability that a policy has to reach
@@ -17,6 +20,17 @@ pub struct HARPParams {
     pub d_max: u32,
 }
 
+impl Default for HARPParams {
+    fn default() -> HARPParams {
+        HARPParams {
+            threshold: 1.0,
+            budget: u64::MAX,
+            k: 2,
+            d_max: 100,
+        }
+    }
+}
+
 pub enum HARPResult {
     /// A policy whose value reaches the threshold
     Yes(Policy),
@@ -25,6 +39,27 @@ pub enum HARPResult {
     /// The budget ran out: the best policy found so far, whose value is the
     /// lower bound, and the upper bound
     Unknown(Policy, f32),
+}
+
+/// Decides whether `problem` has a policy whose value reaches the threshold
+/// (Algorithm 1).
+pub fn run(
+    problem: &FONDProblem,
+    h_type: HeuristicType,
+    params: &HARPParams,
+) -> (HARPResult, SearchStats) {
+    let start = Instant::now();
+    let mut harp = HARP::new(problem, h_type);
+    let result = harp.search(params);
+    let nodes = &harp.graph.nodes;
+    let stats = SearchStats {
+        max_depth: nodes.iter().map(|node| node.depth).max().unwrap() as u16,
+        search_nodes: nodes.len() as u32,
+        explored_nodes: harp.closed.len() as u32,
+        seach_time: start.elapsed(),
+        success_probability: Some(nodes[0].lo as f64),
+    };
+    (result, stats)
 }
 
 pub struct HARP<'a> {
@@ -76,6 +111,85 @@ impl<'a> HARP<'a> {
         let state = harp.state_id(problem.initial_state.clone());
         harp.node_of(tn, state, 0, 1.0);
         harp
+    }
+
+    /// The main loop (Algorithm 1, lines 4-12).
+    fn search(&mut self, params: &HARPParams) -> HARPResult {
+        let mut b = 0;
+        loop {
+            // Lines 9-10. They come first, so that they are also tested
+            // before the first iteration: a root that is solved when it is
+            // generated never enters the open lists.
+            let (lo, hi) = (self.graph.nodes[0].lo, self.graph.nodes[0].hi);
+            if lo >= params.threshold - EPS {
+                return HARPResult::Yes(self.extract_policy());
+            }
+            if hi < params.threshold - EPS {
+                return HARPResult::No;
+            }
+            // Lines 4 and 12
+            if self.n_open == 0 {
+                return HARPResult::No;
+            }
+            // Line 5
+            if b >= params.budget {
+                return HARPResult::Unknown(self.extract_policy(), hi);
+            }
+            // Lines 6-8. A node is open, so each list has one to pop.
+            if b % params.k as u64 == 0 {
+                let n = self.pop_d().unwrap();
+                self.rollout(n, params.d_max);
+            } else {
+                let n = self.pop_f().unwrap();
+                self.rollout(n, 1);
+            }
+            b += 1;
+        }
+    }
+
+    /// ExtractPolicy(n0): follows the best choices from the root. The policy
+    /// has an entry for every node that it reaches and that has a best
+    /// choice, and its value is the lower bound of the root.
+    fn extract_policy(&self) -> Policy {
+        let mut transitions = vec![];
+        let mut makespan = 0;
+        let mut reached = HashSet::from([0]);
+        let mut queue = VecDeque::from([0]);
+        while let Some(n) = queue.pop_front() {
+            let node = &self.graph.nodes[n];
+            let Some(best) = node.best else { continue };
+            let choice = &node.choices[best];
+            let facts = &self.graph.states[node.state as usize];
+            let input = PolicyNode {
+                tn: Rc::new(self.graph.tns[node.tn as usize].clone()),
+                state: facts
+                    .iter()
+                    .map(|&fact| self.problem.facts.get_fact(fact).clone())
+                    .collect(),
+            };
+            let output = match &choice.label {
+                ConnectionLabel::Decomposition(task, method) => PolicyOutput {
+                    task: task.clone(),
+                    method: method.clone(),
+                },
+                ConnectionLabel::Execution(action, _) => PolicyOutput {
+                    task: action.clone(),
+                    method: "ε".to_string(),
+                },
+            };
+            transitions.push((input, output));
+            makespan = makespan.max(node.depth);
+            for &(successor, _) in &choice.outcomes {
+                if reached.insert(successor) {
+                    queue.push_back(successor);
+                }
+            }
+        }
+        Policy {
+            transitions,
+            makespan: makespan as u16,
+            success_probability: self.graph.nodes[0].lo as f64,
+        }
     }
 }
 

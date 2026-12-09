@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::node::{Bound, Choice, Graph, Node};
-use super::search::HARP;
+use super::search::{run, HARPParams, HARPResult, HARP};
 use crate::domain::*;
 use crate::search::progression::ConnectionLabel;
 use crate::search::HeuristicType;
@@ -41,49 +41,87 @@ fn figure_problem() -> FONDProblem {
     );
     let finish =
         PrimitiveAction::new("finish".into(), 1, HashSet::from([won]), vec![none()], vec![none()]);
-    let compound = |name: &str| Task::Compound(CompoundTask::new(name.into(), vec![]));
-    let domain = Rc::new(DomainTasks::new(vec![
-        Task::Primitive(a),
-        Task::Primitive(d),
-        Task::Primitive(finish),
-        compound("Top"),
-        compound("B"),
-        compound("X"),
-    ]));
-    // A method that decomposes into the given tasks, in this order
-    let sequence = |name: &str, tasks: &[&str]| {
+    problem(
+        &["ok", "won"],
+        vec![a, d, finish],
+        &[
+            ("Top", "m1", &["a", "X"]),
+            ("Top", "m2", &["B"]),
+            ("B", "mB", &["d", "X"]),
+            ("X", "retry", &["a", "X"]),
+            ("X", "m3", &["finish"]),
+        ],
+        HashSet::from([ok]),
+    )
+}
+
+/// A problem with infinitely many task networks: the method `grow` puts one
+/// more action behind the task that it decomposes. The method `stop` tosses
+/// a coin and finishes if it has won, so the best policy has the value .5,
+/// however often it grows the network before.
+fn growing_problem() -> FONDProblem {
+    let won = 0;
+    let none = HashSet::new;
+    // Two outcomes without probabilities are equally likely
+    let coin = PrimitiveAction::new(
+        "coin".into(),
+        1,
+        none(),
+        vec![HashSet::from([won]), none()],
+        vec![none(), none()],
+    );
+    let finish =
+        PrimitiveAction::new("finish".into(), 1, HashSet::from([won]), vec![none()], vec![none()]);
+    let noop = PrimitiveAction::new("noop".into(), 1, none(), vec![none()], vec![none()]);
+    problem(
+        &["won"],
+        vec![coin, finish, noop],
+        &[("Top", "stop", &["coin", "finish"]), ("Top", "grow", &["Top", "noop"])],
+        none(),
+    )
+}
+
+/// A problem with the given actions and with the methods (task, name,
+/// subtasks), whose subtasks are totally ordered. The decomposed tasks are
+/// the compound tasks, and the initial task network is the single task `Top`.
+fn problem(
+    facts: &[&str],
+    actions: Vec<PrimitiveAction>,
+    methods: &[(&str, &str, &[&str])],
+    initial_state: HashSet<u32>,
+) -> FONDProblem {
+    let mut tasks: Vec<Task> = actions.into_iter().map(Task::Primitive).collect();
+    let mut compound: Vec<&str> = methods.iter().map(|&(task, _, _)| task).collect();
+    compound.sort_unstable();
+    compound.dedup();
+    for name in compound {
+        tasks.push(Task::Compound(CompoundTask::new(name.into(), vec![])));
+    }
+    let domain = Rc::new(DomainTasks::new(tasks));
+    // The task network of the given tasks, in this order
+    let sequence = |domain: &Rc<DomainTasks>, tasks: &[&str]| {
         let n = tasks.len() as u32;
-        Method::new(
-            name.into(),
-            HTN::new(
-                (1..=n).collect::<BTreeSet<u32>>(),
-                (1..n).map(|i| (i, i + 1)).collect(),
-                domain.clone(),
-                (1..=n)
-                    .map(|i| (i, domain.get_id(tasks[i as usize - 1])))
-                    .collect::<HashMap<u32, u32>>(),
-            ),
+        HTN::new(
+            (1..=n).collect::<BTreeSet<u32>>(),
+            (1..n).map(|i| (i, i + 1)).collect(),
+            domain.clone(),
+            (1..=n)
+                .map(|i| (i, domain.get_id(tasks[i as usize - 1])))
+                .collect::<HashMap<u32, u32>>(),
         )
     };
-    let methods = vec![
-        (domain.get_id("Top"), sequence("m1", &["a", "X"])),
-        (domain.get_id("Top"), sequence("m2", &["B"])),
-        (domain.get_id("B"), sequence("mB", &["d", "X"])),
-        (domain.get_id("X"), sequence("retry", &["a", "X"])),
-        (domain.get_id("X"), sequence("m3", &["finish"])),
-    ];
+    let methods = methods
+        .iter()
+        .map(|&(task, name, subtasks)| {
+            (domain.get_id(task), Method::new(name.into(), sequence(&domain, subtasks)))
+        })
+        .collect();
     let domain = domain.add_methods(methods);
-    let init_tn = HTN::new(
-        BTreeSet::from([1]),
-        vec![],
-        domain.clone(),
-        HashMap::from([(1, domain.get_id("Top"))]),
-    );
     FONDProblem {
-        facts: Facts::new(vec!["ok".into(), "won".into()]),
+        facts: Facts::new(facts.iter().map(|fact| fact.to_string()).collect()),
+        init_tn: sequence(&domain, &["Top"]),
         tasks: domain,
-        initial_state: HashSet::from([ok]),
-        init_tn,
+        initial_state,
     }
 }
 
@@ -281,4 +319,52 @@ fn figure_rollout() {
     // Only the network of retry below n4 is still open
     assert_eq!(harp.n_open, 1);
     assert_eq!(harp.pop_f(), Some(choice(&harp, n4, "retry").outcomes[0].0));
+}
+
+/// Algorithm 1 on the problem of Figure 1, whose best policy takes m1 and has
+/// the value 6/7.
+#[test]
+fn figure_threshold() {
+    let problem = figure_problem();
+    let at = |threshold| {
+        let params = HARPParams { threshold, ..Default::default() };
+        run(&problem, HeuristicType::HFF, &params).0
+    };
+    let HARPResult::Yes(policy) = at(0.85) else {
+        panic!("the value 6/7 reaches the threshold")
+    };
+    assert!((policy.success_probability - 6.0 / 7.0).abs() < 1e-6);
+    assert_eq!(policy.transitions[0].1.method, "m1");
+    assert!(matches!(at(0.86), HARPResult::No));
+}
+
+/// On an infinite search space a threshold above the best value can be
+/// neither reached nor refuted, so the search runs until its budget is spent.
+#[test]
+fn growing_threshold() {
+    let problem = growing_problem();
+    let with = |threshold, budget| {
+        let params = HARPParams { threshold, budget, k: 2, d_max: 5 };
+        run(&problem, HeuristicType::HFF, &params).0
+    };
+    let HARPResult::Yes(policy) = with(0.5, u64::MAX) else {
+        panic!("stopping at once reaches the threshold")
+    };
+    assert!((policy.success_probability - 0.5).abs() < 1e-6);
+    let HARPResult::Unknown(policy, hi) = with(0.6, 20) else {
+        panic!("the budget is spent before there is an answer")
+    };
+    assert!((policy.success_probability - 0.5).abs() < 1e-6);
+    assert_eq!(hi, 1.0);
+}
+
+/// The grounded test domains have a policy that always succeeds.
+#[test]
+fn domains_threshold() {
+    for name in ["fond_metro_01", "fond_lights_01", "fond_lights_02"] {
+        let problem = read_json_domain(&format!("test_domains/{}.json", name));
+        let (result, stats) = run(&problem, HeuristicType::HFF, &HARPParams::default());
+        assert!(matches!(result, HARPResult::Yes(_)), "{}", name);
+        assert_eq!(stats.success_probability, Some(1.0), "{}", name);
+    }
 }
