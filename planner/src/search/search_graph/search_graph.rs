@@ -59,7 +59,7 @@ impl SearchGraph {
     pub fn search_result(&self, facts: &Facts) -> SearchResult {
         let root = self.ids.get(&self.root).unwrap().borrow();
         match root.status {
-            NodeStatus::Solved => SearchResult::Success(StrongPolicy::new(facts, self)),
+            NodeStatus::Solved => SearchResult::Success(Policy::new(facts, self)),
             NodeStatus::Failed => SearchResult::NoSolution,
             NodeStatus::OnGoing => panic!("computation not terminated"),
         }

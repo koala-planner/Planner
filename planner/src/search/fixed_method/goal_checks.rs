@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     domain::{FONDProblem,Applicability},
     search::{
-        acyclic_plan::{PolicyNode, PolicyOutput, StrongPolicy},
+        acyclic_plan::{Policy, PolicyNode, PolicyOutput},
         AOStarSearch, HeuristicType, SearchResult,
     },
     domain::{PrimitiveAction, Task, HTN},
@@ -192,7 +192,7 @@ pub fn is_goal_strong_ld(
         })
         .collect();
 
-    AStarResult::Strong(StrongPolicy {
+    AStarResult::Strong(Policy {
         transitions,
         makespan: steps.len() as u16,
         success_probability: 1.0,

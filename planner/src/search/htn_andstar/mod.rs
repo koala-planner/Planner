@@ -18,8 +18,8 @@ use partial_policy::{
 use super::progress;
 use super::{h_val_lmcut_incremental, h_val_with_landmarks};
 use super::{
-    ConnectionLabel, HeuristicType, NodeExpansion, PolicyNode, PolicyOutput,
-    SearchResult, SearchStats, StrongPolicy,
+    ConnectionLabel, HeuristicType, NodeExpansion, Policy, PolicyNode, PolicyOutput,
+    SearchResult, SearchStats,
 };
 
 // ── Reach-graph construction ───────────────────────────────────────────────
@@ -664,7 +664,7 @@ fn run_internal(
                 cur = link.parent.as_ref();
             }
             let makespan = transitions.len() as u16;
-            let policy = StrongPolicy {
+            let policy = Policy {
                 transitions,
                 makespan,
                 success_probability: best_closed_prob,

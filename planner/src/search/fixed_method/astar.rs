@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     domain::FONDProblem,
     relaxation::RelaxedComposition,
-    search::StrongPolicy,
+    search::Policy,
     domain::HTN,
 };
 use priority_queue::PriorityQueue;
@@ -18,7 +18,7 @@ use std::{
 use weak_linearization::WeakLinearization;
 
 pub enum AStarResult {
-    Strong(StrongPolicy),
+    Strong(Policy),
     Linear(WeakLinearization),
     NoSolution,
 }

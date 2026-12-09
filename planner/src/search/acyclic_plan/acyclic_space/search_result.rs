@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Debug)]
 pub enum SearchResult {
-    Success(StrongPolicy),
+    Success(Policy),
     NoSolution
 }
 

@@ -14,14 +14,14 @@ pub struct PolicyOutput {
 }
 
 #[derive(Debug)]
-pub struct StrongPolicy {
+pub struct Policy {
     pub transitions: Vec<(PolicyNode, PolicyOutput)>,
     pub makespan: u16,
     pub success_probability: f64,
 }
 
-impl StrongPolicy {
-    pub fn new(facts: &Facts, computation_history: &SearchGraph) -> StrongPolicy {
+impl Policy {
+    pub fn new(facts: &Facts, computation_history: &SearchGraph) -> Policy {
         // vec of (state, vec(exectuted_task_names), new_task)
         let mut policy = vec![];
         let mut visited = HashSet::new();
@@ -89,7 +89,7 @@ impl StrongPolicy {
                 None => {}
             }
         }
-        StrongPolicy {
+        Policy {
             transitions: policy,
             makespan,
             success_probability,
@@ -97,7 +97,7 @@ impl StrongPolicy {
     }
 }
 
-impl std::fmt::Display for StrongPolicy {
+impl std::fmt::Display for Policy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         for (input, output) in self.transitions.iter() {
             writeln!(

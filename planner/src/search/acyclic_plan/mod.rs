@@ -6,4 +6,4 @@ use super::*;
 pub use acyclic_space::SearchResult;
 pub use cyclic_space::find_strong_sol;
 pub use acyclic_space::*;
-pub use policy::{StrongPolicy, PolicyNode, PolicyOutput};
+pub use policy::{Policy, PolicyNode, PolicyOutput};
