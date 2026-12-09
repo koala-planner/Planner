@@ -180,7 +180,7 @@ impl SearchGraph {
                         } else if !skip_heuristic {
                             match &self.relaxed_domain {
                                 Some((encoder, bijection)) => {
-                                    h = SearchGraphNode::h_val(
+                                    h = h_val(
                                         expansion.tn.as_ref(),
                                         state.as_ref(),
                                         encoder,

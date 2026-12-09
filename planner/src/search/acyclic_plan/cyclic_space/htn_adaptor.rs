@@ -1,13 +1,10 @@
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::{collections::HashSet, rc::Rc};
 
 use crate::{
     domain::FONDProblem,
-    heuristics::*,
     search::{
         acyclic_plan::cyclic_space::cfc_rev::{cfc_rev, INode, NodeType},
+        h_val::h_val,
         progression::{progress, ConnectionLabel},
         HeuristicType,
     },
@@ -108,36 +105,6 @@ fn succ(node: &CFCNode) -> Vec<(INode<CFCNode>, f32)> {
             })
             .collect(),
     }
-}
-
-pub fn h_val(
-    tn: &HTN,
-    state: &HashSet<u32>,
-    encoder: &RelaxedComposition,
-    bijection: &HashMap<u32, u32>,
-    h_type: &HeuristicType,
-) -> f32 {
-    let occurances = tn.count_tasks_with_frequency();
-    let task_ids = occurances
-        .iter()
-        .map(|(task, _)| *bijection.get(task).unwrap())
-        .collect();
-    let relaxed_state = encoder.compute_relaxed_state(&task_ids, state);
-    let goal_state = encoder.compute_goal_state(&task_ids);
-    let mut val = match h_type {
-        HeuristicType::HFF => h_ff(&encoder.domain, &relaxed_state, &goal_state),
-        HeuristicType::HAdd => h_add(&encoder.domain, &relaxed_state, &goal_state),
-        HeuristicType::HMax => h_max(&encoder.domain, &relaxed_state, &goal_state),
-        HeuristicType::HLMCut => h_lmcut(&encoder.domain, &relaxed_state, &goal_state),
-    };
-
-    // Compensate for the repetition of tasks
-    for (_, count) in occurances {
-        if count > 1 {
-            val += (count - 1) as f32
-        }
-    }
-    val
 }
 
 pub fn find_strong_sol(problem: &FONDProblem, h_type: HeuristicType) -> f32 {

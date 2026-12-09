@@ -16,8 +16,9 @@ use partial_policy::{
 };
 
 use super::progress;
+use super::{h_val_lmcut_incremental, h_val_with_landmarks};
 use super::{
-    ConnectionLabel, HeuristicType, NodeExpansion, PolicyNode, PolicyOutput, SearchGraphNode,
+    ConnectionLabel, HeuristicType, NodeExpansion, PolicyNode, PolicyOutput,
     SearchResult, SearchStats, StrongPolicy,
 };
 
@@ -186,8 +187,7 @@ fn lookup_or_compute_h(
     if let Some(cached) = h_cache.get(key) {
         return cached.clone();
     }
-    let computed =
-        SearchGraphNode::h_val_with_landmarks(tn, state, relaxed, bijection, h_type);
+    let computed = h_val_with_landmarks(tn, state, relaxed, bijection, h_type);
     h_cache.insert(key.clone(), computed.clone());
     computed
 }
@@ -309,7 +309,7 @@ fn compute_reach_incremental(
                     && n_idx == first_succ_idx
                     && method_action_idx.is_some()
                 {
-                    SearchGraphNode::h_val_lmcut_incremental(
+                    h_val_lmcut_incremental(
                         tn.as_ref(),
                         state.as_ref(),
                         relaxed,
@@ -318,7 +318,7 @@ fn compute_reach_incremental(
                         method_action_idx.unwrap(),
                     )
                 } else {
-                    SearchGraphNode::h_val_with_landmarks(
+                    h_val_with_landmarks(
                         tn.as_ref(), state.as_ref(), relaxed, bijection, h_type,
                     )
                 };
