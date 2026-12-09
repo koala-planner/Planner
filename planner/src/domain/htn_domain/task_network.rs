@@ -7,6 +7,7 @@ use petgraph::Direction::{Incoming, Outgoing};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::{self};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 #[derive(Debug, Clone)]
@@ -24,6 +25,27 @@ impl PartialEq for HTN {
 }
 
 impl Eq for HTN {}
+
+// Equality is isomorphism, so the hash may only use what a renaming of the
+// task ids preserves: which task each node stands for, and how many orderings
+// enter and leave it.
+impl Hash for HTN {
+    fn hash<H: Hasher>(&self, hasher: &mut H) {
+        let mut signature: Vec<(u32, usize, usize)> = self
+            .network
+            .nodes()
+            .map(|id| {
+                (
+                    self.mappings[&id],
+                    self.network.neighbors_directed(id, Incoming).count(),
+                    self.network.neighbors_directed(id, Outgoing).count(),
+                )
+            })
+            .collect();
+        signature.sort_unstable();
+        signature.hash(hasher);
+    }
+}
 
 impl HTN {
     pub fn new(
@@ -499,6 +521,7 @@ mod tests {
         );
         let result = HTN::is_isomorphic(&htn1, &htn2);
         assert_eq!(result, true);
+        assert_eq!(hash_of(&htn1), hash_of(&htn2));
         // third graph
         let nodes3: BTreeSet<u32> = BTreeSet::from([5, 6]);
         let orderings3: Vec<(u32, u32)> = Vec::from([(5, 6)]);
@@ -510,6 +533,12 @@ mod tests {
         );
         let result = HTN::is_isomorphic(&htn1, &htn3);
         assert_eq!(result, false);
+    }
+
+    fn hash_of(tn: &HTN) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        tn.hash(&mut hasher);
+        hasher.finish()
     }
 
     // Builds a network over the initial tasks; `tasks` pairs each node id with its task
@@ -529,12 +558,15 @@ mod tests {
         let tn2 = labelled_network(&[(4, 0), (5, 1), (6, 2), (7, 1)], &[(4, 6), (5, 6), (6, 7)]);
         assert_eq!(HTN::is_isomorphic(&tn1, &tn2), true);
         assert_eq!(HTN::is_isomorphic(&tn2, &tn1), true);
+        assert_eq!(hash_of(&tn1), hash_of(&tn2));
         // Same shape, but the last node stands for a different task
         let tn3 = labelled_network(&[(4, 0), (5, 1), (6, 2), (7, 3)], &[(4, 6), (5, 6), (6, 7)]);
         assert_eq!(HTN::is_isomorphic(&tn1, &tn3), false);
         // Same tasks, but ordered as a single chain
         let tn4 = labelled_network(&[(4, 0), (5, 1), (6, 2), (7, 1)], &[(4, 5), (5, 6), (6, 7)]);
         assert_eq!(HTN::is_isomorphic(&tn2, &tn4), false);
+        // The orderings take part in the hash, not only the tasks
+        assert_ne!(hash_of(&tn2), hash_of(&tn4));
     }
 
     #[test]
