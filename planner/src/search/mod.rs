@@ -2,6 +2,7 @@ mod acyclic_plan;
 pub mod fixed_method;
 mod h_type;
 mod h_val;
+pub mod harp;
 pub mod htn_andstar;
 mod progression;
 mod search_graph;
