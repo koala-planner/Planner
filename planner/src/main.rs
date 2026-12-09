@@ -8,6 +8,7 @@ mod relaxation;
 mod search;
 
 use crate::search::fixed_method::heuristic_factory;
+use crate::search::harp::{HARPParams, HARPResult};
 use crate::search::htn_andstar::TiebreakerKind;
 use crate::search::{HeuristicType, SearchResult};
 use domain::{read_json_domain, FONDProblem};
@@ -72,6 +73,10 @@ fn main() {
                 println!("Tiebreaker: {:?}", tiebreaker);
                 htn_andstar_fond(&problem, h_type, tiebreaker)
             }
+            "--harp" => {
+                println!("Running HARP threshold solver");
+                harp(&problem, h_type, harp_params(&args))
+            }
             "--fixed-ld" => {
                 println!("Running fixed strong-LD solver");
                 fixed_ld(&problem, heuristic_factory::create_function_with_heuristic(h_type.as_classical_fn()))
@@ -124,6 +129,61 @@ fn htn_andstar_fond(problem: &FONDProblem, h_type: HeuristicType, tiebreaker: Ti
         }
         SearchResult::NoSolution => {
             println!("Problem has no solution");
+        }
+    }
+}
+
+/// The parameters of HARP: the defaults, replaced by the values of the flags
+/// --threshold, --budget, --k and --dmax where they are given.
+fn harp_params(args: &[String]) -> HARPParams {
+    let defaults = HARPParams::default();
+    let params = HARPParams {
+        threshold: value_of(args, "--threshold").unwrap_or(defaults.threshold),
+        budget: value_of(args, "--budget").unwrap_or(defaults.budget),
+        k: value_of(args, "--k").unwrap_or(defaults.k),
+        d_max: value_of(args, "--dmax").unwrap_or(defaults.d_max),
+    };
+    if !(0.0..=1.0).contains(&params.threshold) {
+        panic!("--threshold is a probability, between 0 and 1");
+    }
+    if params.k == 0 || params.d_max == 0 {
+        panic!("--k and --dmax are at least 1");
+    }
+    params
+}
+
+/// The value that follows `flag` on the command line, if the flag is given.
+fn value_of<T: std::str::FromStr>(args: &[String], flag: &str) -> Option<T> {
+    let i = args.iter().position(|x| x == flag)?;
+    let value = args
+        .get(i + 1)
+        .unwrap_or_else(|| panic!("{} needs a value", flag));
+    match value.parse() {
+        Ok(value) => Some(value),
+        Err(_) => panic!("Cannot read the value '{}' of {}", value, flag),
+    }
+}
+
+fn harp(problem: &FONDProblem, h_type: HeuristicType, params: HARPParams) {
+    println!("Threshold: {}", params.threshold);
+    let (result, stats) = search::harp::run(problem, h_type, &params);
+    print!("{}", stats);
+    match result {
+        HARPResult::Yes(policy) => {
+            println!("Answer: yes, the policy reaches the threshold");
+            println!("makespan: {}", policy.makespan);
+            println!("policy entries: {}", policy.transitions.len());
+            print!("{}", policy);
+        }
+        HARPResult::No => {
+            println!("Answer: no, the problem has no policy that reaches the threshold");
+        }
+        HARPResult::Unknown(policy, hi) => {
+            println!("Answer: unknown, the budget of {} iterations is spent", params.budget);
+            println!("upper bound: {:.4}", hi);
+            println!("makespan: {}", policy.makespan);
+            println!("policy entries: {}", policy.transitions.len());
+            print!("{}", policy);
         }
     }
 }
