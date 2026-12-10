@@ -1,0 +1,38 @@
+;; A coin that remembers its last toss. A toss shows heads with .6, and heads
+;; wins only if the toss before it showed heads as well.
+(define (domain coin)
+    (:requirements :typing :hierarchy :probabilistic-effects :conditional-effects)
+    (:predicates
+        (heads) ;; the memory: the last toss showed heads
+        (won)
+    )
+    (:task play :parameters ())
+    (:method m_play
+        :parameters ()
+        :task (play)
+        :subtasks (and
+            (task0 (toss))
+            (task1 (toss))
+            (task2 (collect))
+        )
+        :ordering (and
+            (< task0 task1)
+            (< task1 task2)
+        )
+    )
+    ;; The condition of `when` is about the state before the toss
+    (:action toss
+        :parameters ()
+        :precondition ()
+        :effect (probabilistic
+            0.6 (and (heads) (when (heads) (won)))
+            0.4 (not (heads))
+        )
+    )
+    ;; The planner ignores the goal: a play succeeds if all its tasks are done
+    (:action collect
+        :parameters ()
+        :precondition (won)
+        :effect ()
+    )
+)

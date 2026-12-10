@@ -12,6 +12,7 @@ pub use task_defs::DomainTasks;
 pub use domain_reader::read_json_domain;
 
 pub(crate) use crate::domain::classical_domain::PrimitiveAction;
+pub(crate) use crate::domain::classical_domain::Effect;
 pub(crate) use crate::domain::classical_domain::Facts;
 
 pub use method::Method;

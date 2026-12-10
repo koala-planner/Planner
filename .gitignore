@@ -1,4 +1,5 @@
 *.hddl
+!tests/**/*.hddl
 *.pyc
 *.json
 !planner/test_domains/*.json

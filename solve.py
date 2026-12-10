@@ -39,9 +39,10 @@ def solve(domain, problem, optional_flags, timeout=30, mem_limit_gb=None, output
     else:
         domain_for_parser = domain_path
 
-    # Parsing
+    # Parsing. With -k the parser keeps the conditional effects as they are,
+    # where it would otherwise compile each of them into several actions.
     parsed = subprocess.run(
-        [parser_path,
+        [parser_path, "-k",
          domain_for_parser, os.path.abspath(problem)],
          capture_output=True, preexec_fn=make_mem_limiter(mem_limit_gb))
     print(parsed.stderr.decode("utf-8"))
@@ -134,6 +135,7 @@ if __name__ == "__main__":
     heuristic_flag = []
     threshold_flag = []
     tiebreak_flag = []
+    harp_flags = []
     mem_limit_gb = None
     output_path = None
     keep_json = False
@@ -141,7 +143,7 @@ if __name__ == "__main__":
     i = 0
     while i < len(args):
         arg = args[i]
-        if arg in ("--fixed", "--flexible", "--andstar", "--andstar-fond", "--fixed-ld"):
+        if arg in ("--fixed", "--flexible", "--andstar", "--andstar-fond", "--fixed-ld", "--harp"):
             mode_flag = [arg]
         elif arg in ("--ff", "--add", "--max", "--prob", "--lmcut"):
             heuristic_flag = [arg]
@@ -150,6 +152,9 @@ if __name__ == "__main__":
             i += 1
         elif arg == "--tiebreak" and i + 1 < len(args):
             tiebreak_flag = ["--tiebreak", args[i + 1]]
+            i += 1
+        elif arg in ("--budget", "--k", "--dmax") and i + 1 < len(args):
+            harp_flags += [arg, args[i + 1]]
             i += 1
         elif arg == "--mem-limit" and i + 1 < len(args):
             mem_limit_gb = float(args[i + 1])
@@ -166,5 +171,5 @@ if __name__ == "__main__":
         print("No heuristic specified, defaulting to --ff")
         heuristic_flag = ["--ff"]
 
-    optional_flags = mode_flag + heuristic_flag + threshold_flag + tiebreak_flag
+    optional_flags = mode_flag + heuristic_flag + threshold_flag + tiebreak_flag + harp_flags
     solve(domain, problem, optional_flags, mem_limit_gb=mem_limit_gb, output_path=output_path, keep_json=keep_json)

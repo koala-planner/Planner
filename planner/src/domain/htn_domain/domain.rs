@@ -17,6 +17,9 @@ pub struct FONDProblem{
 }
 
 impl FONDProblem {
+    /// A problem by the names of its facts, for the tests: the actions have
+    /// no conditional effects.
+    #[cfg(test)]
     pub fn new(literals: Vec<String>,
                 // Vector of tuples in the form (action name, preconds, Vec<(Vec<add>, Vec<del>)>, probabilities)
                 actions: Vec<(String, Vec<String>, Vec<(Vec<String>, Vec<String>)>, Vec<f64>)>,
@@ -27,8 +30,7 @@ impl FONDProblem {
                 first_task: String
     ) -> FONDProblem {
         let facts =  Facts::new(literals);
-        let initial_state = init.iter().map(|x| facts.get_id(x)).collect();
-        let mut processed_tasks  = Vec::new();
+        let mut processed_actions = Vec::new();
         // Process Tasks
         for (name, precond, effects, probabilities) in actions.into_iter() {
             let mut add_effs = vec![];
@@ -49,8 +51,22 @@ impl FONDProblem {
                 del_effs,
                 probabilities
             );
-            processed_tasks.push(Task::Primitive(action));
+            processed_actions.push(action);
         }
+        FONDProblem::from_actions(facts, processed_actions, methods, abstract_tasks, init, first_task)
+    }
+
+    /// The problem of actions that are built already, over the ids of `facts`.
+    pub fn from_actions(facts: Facts,
+                actions: Vec<PrimitiveAction>,
+                // Vector of tuples in the form (method name, task name, vec<subtasks>, vec<orderings>)
+                methods: Vec<(String, String, Vec<String>, Vec<(u32, u32)>)>,
+                abstract_tasks: Vec<String>,
+                init: HashSet<String>,
+                first_task: String
+    ) -> FONDProblem {
+        let initial_state = init.iter().map(|x| facts.get_id(x)).collect();
+        let mut processed_tasks: Vec<Task> = actions.into_iter().map(Task::Primitive).collect();
 
         // Process Abstract tasks
         for task in abstract_tasks.into_iter() {

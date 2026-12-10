@@ -1,0 +1,11 @@
+;; Two tosses of a coin whose last toss showed tails
+(define (problem two_heads)
+    (:domain coin)
+    (:htn
+        :subtasks (and
+            (task0 (play))
+        )
+    )
+    (:init
+    )
+)

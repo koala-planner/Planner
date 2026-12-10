@@ -34,8 +34,22 @@ struct RawAction {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct RawEffect {
-    add_eff: HashMap<String, Vec<String>>,
-    del_eff: HashMap<String, Vec<String>>,
+    add_eff: RawFacts,
+    del_eff: RawFacts,
+}
+
+/// The facts that an outcome adds, or deletes: some of them always, and the
+/// others only where their condition holds.
+#[derive(Debug, Deserialize, Serialize)]
+struct RawFacts {
+    unconditional: Vec<String>,
+    conditional: Vec<RawConditional>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct RawConditional {
+    condition: Vec<String>,
+    effect: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -48,6 +62,10 @@ struct RawMethod {
 pub fn read_json_domain(path: &str) -> FONDProblem {
     let istream = fs::read_to_string(path).expect("Unable to read file");
     let domain: RawDomain = serde_json::from_str(&istream).unwrap();
+    let facts = Facts::new(domain.facts);
+    let ids = |names: &[String]| -> HashSet<u32> {
+        names.iter().map(|x| facts.get_id(x)).collect()
+    };
     // Process actions
     let mut actions = Vec::new();
     for (name, body) in domain.actions.into_iter() {
@@ -59,18 +77,37 @@ pub fn read_json_domain(path: &str) -> FONDProblem {
                 vec![1.0 / n as f64; n]
             }
         };
-        let effects: Vec<(Vec<String>, Vec<String>)> = body
+        // Entry 0 of an outcome is what always holds; each fact that is
+        // added, or deleted, under a condition is one more entry
+        let effect = body
             .effects
-            .into_iter()
-            .map(|x| {
-                (
-                    x.add_eff.get("unconditional").unwrap().clone(),
-                    x.del_eff.get("unconditional").unwrap().clone(),
-                )
+            .iter()
+            .map(|raw| {
+                let mut outcome = Effect {
+                    cond: vec![HashSet::new()],
+                    add: vec![ids(&raw.add_eff.unconditional)],
+                    del: vec![ids(&raw.del_eff.unconditional)],
+                };
+                for x in raw.add_eff.conditional.iter() {
+                    outcome.cond.push(ids(&x.condition));
+                    outcome.add.push(HashSet::from([facts.get_id(&x.effect)]));
+                    outcome.del.push(HashSet::new());
+                }
+                for x in raw.del_eff.conditional.iter() {
+                    outcome.cond.push(ids(&x.condition));
+                    outcome.add.push(HashSet::new());
+                    outcome.del.push(HashSet::from([facts.get_id(&x.effect)]));
+                }
+                outcome
             })
             .collect();
-        let processed = (name, body.precond, effects, probabilities);
-        actions.push(processed);
+        actions.push(PrimitiveAction {
+            name,
+            cost: 1,
+            pre_cond: ids(&body.precond),
+            effect,
+            probabilities,
+        });
     }
     // Processed methods
     let mut methods = vec![];
@@ -78,8 +115,8 @@ pub fn read_json_domain(path: &str) -> FONDProblem {
         let processed_m = (name, method.task, method.subtasks, method.orderings);
         methods.push(processed_m);
     }
-    let problem = FONDProblem::new(
-        domain.facts,
+    let problem = FONDProblem::from_actions(
+        facts,
         actions,
         methods,
         domain.tasks,

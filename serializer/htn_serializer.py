@@ -63,36 +63,22 @@ class HTNSerializer:
         for i, task in enumerate(raw_tasks):
             tasks[i] = task[2:]
         self.serialized["tasks"] = tasks
-    # TODO: Add support for conditional effects
+    # An effect line is a list of blocks "<n> <condition_1> ... <condition_n> <fact>",
+    # closed by -1: the fact is added (or deleted) if the n conditions hold.
     def process_effects(self, effects):
-        splited = effects.split()
-        blocks = []
-        cursor = 0
-        while splited[cursor] != '-1':
-            length = int(splited[cursor]) +1
-            block = []
-            for i in range(length + 1):
-                cursor += i
-                val = int(splited[cursor])
-                eff_name = self.serialized["state_features"][val]
-                block.append(val)
-            cursor+=1
-            blocks.append(block)
-        cursor+=1
+        ids = [int(x) for x in effects.split()]
+        features = self.serialized["state_features"]
         effects = {"unconditional": [], "conditional": []}
-        for block in blocks:
-            # unconditional effects
-            if len(block) == 2:
-                id = int(block[1])
-                eff_name = self.serialized["state_features"][id]
-                effects["unconditional"].append(eff_name)
-            # conditional effects
-            else: 
-                cond_eff = {}
-                cond_ids = [int(x) for x in block[:-1]]
-                cond_names = [self.serialized["state_features"][id] for id in cond_ids]
-                cond_eff["condition"] = cond_names
-                cond_eff["effect"] = self.serialized["state_features"][int(block[-1])]
+        cursor = 0
+        while ids[cursor] != -1:
+            n = ids[cursor]
+            condition = [features[id] for id in ids[cursor + 1 : cursor + 1 + n]]
+            fact = features[ids[cursor + 1 + n]]
+            if n == 0:
+                effects["unconditional"].append(fact)
+            else:
+                effects["conditional"].append({"condition": condition, "effect": fact})
+            cursor += n + 2
         return effects
     def process_init(self):
         init_state = self.serialized["initial_state"][0].split()

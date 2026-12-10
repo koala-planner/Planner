@@ -1,3 +1,4 @@
+import re
 import string
 from pprint import pprint
 
@@ -17,7 +18,8 @@ class FONDMerger:
         for m in nd_methods:
             task_name = m["task"]
             n_effects = [x for x in m["subtasks"] if x.startswith("fond_act__")][0]
-            n_effects = int(n_effects.split("of")[1][0])
+            # fond_act__<name>_<i>of<n>[<args>]
+            n_effects = int(re.search(r"_\d+of(\d+)\[", n_effects).group(1))
             counts[task_name] = n_effects
         return counts
     # get a mapping from preprocessed nd action name to its original one
@@ -37,9 +39,10 @@ class FONDMerger:
         translator = self._nd_translator()
         nd_actions = {}
         to_be_removed = set()
-        for action_name in self.domain["actions"]:
-            if action_name.startswith("fond_act__"):
-                translated_name = translator[action_name]
+        # The translator lists the outcomes of an action in their order, which
+        # is the order of its probabilities; the grounder promises no order
+        for action_name, translated_name in translator.items():
+            if action_name in self.domain["actions"]:
                 action = self.domain["actions"][action_name]
                 if translated_name in nd_actions:
                     eff = {}
