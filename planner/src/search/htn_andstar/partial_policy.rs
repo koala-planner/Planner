@@ -2,27 +2,16 @@ use crate::heuristics::LandmarkCuts;
 use crate::search::progression::ConnectionLabel;
 use crate::domain::HTN;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-// ── MemoKey types (shared with mod.rs) ────────────────────────────────────────
-
-#[derive(Hash, PartialEq, Eq, Clone)]
-pub struct TnKey {
-    pub mappings: BTreeMap<u32, u32>,
-    pub orderings: Vec<(u32, u32)>,
-}
-
-#[derive(Hash, PartialEq, Eq, Clone)]
-pub struct StateKey(pub Vec<u32>);
-
-pub type MemoKey = (TnKey, StateKey);
+use super::configuration::MemoKey;
 
 /// Cache of heuristic values keyed by `(canonical TN, canonical state)`.
 /// Shared across all partial policies in a single search run so the same
 /// `(tn, state)` Compound node never re-computes its heuristic — closing
 /// the gap with AO*, which by construction computes each h-value once.
-pub type HCache = HashMap<MemoKey, (f32, LandmarkCuts)>;
+pub(super) type HCache = HashMap<MemoKey, (f32, LandmarkCuts)>;
 
 /// Read-only view of a reach graph built from a parent reach plus a single
 /// modified node plus a tail of newly discovered nodes. Lets f-value /
@@ -94,20 +83,70 @@ impl<'a, 'b> Iterator for ReachViewIter<'a, 'b> {
     }
 }
 
-pub fn make_key(tn: &HTN, state: &HashSet<u32>) -> MemoKey {
-    let mappings: BTreeMap<u32, u32> = tn.mappings.iter().map(|(&k, &v)| (k, v)).collect();
-    let mut orderings = tn.get_orderings();
-    orderings.sort();
-    orderings.dedup();
-    let mut sv: Vec<u32> = state.iter().copied().collect();
-    sv.sort();
-    (
-        TnKey {
-            mappings,
-            orderings,
-        },
-        StateKey(sv),
-    )
+/// A partial policy can still succeed only if every reachable configuration
+/// can reach a goal or an unassigned decision. Once closed, only goals count.
+/// Reuse the traversal buffers across children of the search.
+#[derive(Default)]
+pub(super) struct EscapeScratch {
+    reachable: Vec<bool>,
+    escapes: Vec<bool>,
+    predecessors: Vec<Vec<usize>>,
+    stack: Vec<usize>,
+}
+
+impl EscapeScratch {
+    pub(super) fn has_escape_routes(&mut self, view: &ReachView<'_>) -> bool {
+        let n = view.len();
+        if n == 0 {
+            return true;
+        }
+        self.reachable.clear();
+        self.reachable.resize(n, false);
+        self.escapes.clear();
+        self.escapes.resize(n, false);
+        if self.predecessors.len() < n {
+            self.predecessors.resize_with(n, Vec::new);
+        }
+        for list in &mut self.predecessors[..n] {
+            list.clear();
+        }
+
+        // Restrict the reverse graph to outcomes reachable under this policy.
+        self.stack.clear();
+        self.stack.push(0);
+        self.reachable[0] = true;
+        while let Some(i) = self.stack.pop() {
+            let node = view.get(i);
+            if matches!(node.kind, NodeKind::Dead) {
+                return false;
+            }
+            for &(j, _) in &node.successors {
+                self.predecessors[j].push(i);
+                if !self.reachable[j] {
+                    self.reachable[j] = true;
+                    self.stack.push(j);
+                }
+            }
+        }
+
+        // The least fixed point excludes cycles with no exit, even when
+        // no individual state is a dead end.
+        for (i, node) in view.iter().enumerate() {
+            if self.reachable[i] && matches!(node.kind, NodeKind::Goal | NodeKind::Compound) {
+                self.escapes[i] = true;
+                self.stack.push(i);
+            }
+        }
+        while let Some(i) = self.stack.pop() {
+            for &j in &self.predecessors[i] {
+                if !self.escapes[j] {
+                    self.escapes[j] = true;
+                    self.stack.push(j);
+                }
+            }
+        }
+        (0..n).all(|i| !self.reachable[i] || self.escapes[i])
+    }
 }
 
 /// Secondary ordering applied when two partial policies have equal f-value.
@@ -118,6 +157,8 @@ pub enum TiebreakerKind {
     /// Prefer more assignments (deeper DFS-like dive).
     /// Analogous to greater-g tiebreaking in classical A*.
     PolicySize,
+    /// Prefer fewer assignments (smaller partial policies).
+    SmallestPolicySize,
     /// Prefer fewer unresolved compound nodes — closer to a closed policy.
     ClosureFirst,
     /// Prefer more assignments first; break further ties by fewer unresolved nodes.
@@ -131,13 +172,12 @@ pub enum NodeKind {
     Goal,
     /// No applicable expansion — dead end (V = 0.0).
     Dead,
-    /// Unassigned compound task node — still in Out_C(π).
+    /// Unassigned decision, including a choice of primitive execution order.
     /// V is pinned at `prob_upper` (admissible upper bound).
     Compound,
-    /// Compound task with an assigned method.
-    /// V is computed via its single successor.
+    /// A chosen method or primitive execution, with all its outcomes.
     Assigned,
-    /// Primitive action step.
+    /// A forced primitive action step.
     /// V is computed via weighted sum over outcome successors.
     Primitive,
 }
@@ -145,6 +185,7 @@ pub enum NodeKind {
 /// One node in the reach graph Reach(π).
 #[derive(Clone)]
 pub struct ReachNode {
+    pub(super) key: MemoKey,
     pub tn: Rc<HTN>,
     pub state: Rc<HashSet<u32>>,
     pub kind: NodeKind,
@@ -158,10 +199,46 @@ pub struct ReachNode {
     /// Outgoing edges: (successor reach-index, edge probability).
     /// Empty for Goal, Dead, and Compound nodes.
     pub successors: Vec<(usize, f64)>,
+    /// Number of applicable connectors found when building this frontier node.
+    pub alternatives: usize,
     /// LM-cut landmark cuts discovered when computing h_val for this node.
     /// Non-empty only for Compound nodes when using the HLMCut heuristic.
     /// Used to warm-start LM-cut for child compound nodes (Pommerening & Helmert 2013).
     pub landmarks: LandmarkCuts,
+}
+
+#[cfg(test)]
+impl ReachNode {
+    pub(super) fn dummy(kind: NodeKind) -> Self {
+        use crate::domain::DomainTasks;
+        let domain = Rc::new(DomainTasks::new(vec![]));
+        let tn = Rc::new(HTN::new(Default::default(), vec![], domain, HashMap::new()));
+        Self {
+            key: super::configuration::make_key(&tn, &HashSet::new()),
+            tn,
+            state: Rc::default(),
+            kind,
+            prob_upper: 1.0,
+            cost_lower: 0.0,
+            successors: vec![],
+            alternatives: 0,
+            landmarks: vec![],
+        }
+    }
+}
+
+impl super::FrontierOrder {
+    /// Choices were counted during reach construction. No need to decompose
+    /// the network again. Iterator minima keep the first entry on ties.
+    pub(super) fn select(self, frontier: &[usize], reach: &[ReachNode]) -> usize {
+        let mut nodes = frontier.iter().copied();
+        match self {
+            Self::Fifo => nodes.next(),
+            Self::Lifo => nodes.next_back(),
+            Self::MinH => nodes.min_by(|&a, &b| reach[a].cost_lower.total_cmp(&reach[b].cost_lower)),
+            Self::FewestAlternatives => nodes.min_by_key(|&i| reach[i].alternatives),
+        }.expect("a partial policy must have an unresolved decision")
+    }
 }
 
 /// A single method assignment recorded in the policy.
@@ -209,8 +286,10 @@ pub struct PartialPolicyState {
     pub out_c: Vec<usize>,
     /// Singly-linked list of assignments made so far.
     pub policy_tail: Option<Rc<PolicyLink>>,
-    /// f(π) = V[0] from Bellman VI with out_c nodes pinned at prob_upper.
+    /// Higher is better. MaxProb uses the root probability bound.
     pub f_value: f64,
+    /// Lower is better on a probability plateau. Always zero for FOND.
+    pub guidance: f64,
     /// Number of compound-node assignments in policy_tail (i.e. |π|).
     pub policy_size: usize,
     /// Which secondary criterion to use when f-values tie.
@@ -237,19 +316,10 @@ impl PartialPolicyState {
         reach
     }
 
-    /// Compute V[0] (value of the initial reach node) via pessimistic
-    /// Bellman value iteration on the reach graph:
-    ///
-    ///   Goal      → V = 1.0  (fixed)
-    ///   Dead      → V = 0.0  (fixed)
-    ///   Compound  → V = prob_upper  (fixed — admissible upper bound)
-    ///   Assigned, Primitive → V = Σ p_i · V[successor_i]  (iterate)
-    ///
-    /// Initialises non-fixed nodes at 0.0 (pessimistic) and iterates
-    /// until |ΔV| < 1e-12, giving the MaxProb-correct value for both
-    /// acyclic and cyclic reach graphs.
-    #[allow(dead_code)]
-    fn compute_f_by_vi(view: &ReachView<'_>) -> f64 {
+    /// Reference calculation for small, well-conditioned test cases.
+    /// A fixed iteration budget cannot certify slowly escaping cycles.
+    #[cfg(test)]
+    pub(super) fn compute_f_by_vi(view: &ReachView<'_>) -> f64 {
         let n = view.len();
         if n == 0 {
             return 1.0; // empty problem — trivially solved
@@ -374,12 +444,17 @@ impl Ord for PartialPolicyState {
         if f_ord != Ordering::Equal {
             return f_ord;
         }
+        let guidance = other.guidance.total_cmp(&self.guidance);
+        if guidance != Ordering::Equal {
+            return guidance;
+        }
         // Tiebreaker (configurable):
         let tb = match self.tiebreaker {
             // No secondary criterion.
             TiebreakerKind::NoTiebreak => Ordering::Equal,
             // Prefer more assignments — deeper DFS-like dive.
             TiebreakerKind::PolicySize => self.policy_size.cmp(&other.policy_size),
+            TiebreakerKind::SmallestPolicySize => other.policy_size.cmp(&self.policy_size),
             // Prefer fewer unresolved compound nodes — closer to a closed policy.
             // Reversed because fewer is better and BinaryHeap is a max-heap.
             TiebreakerKind::ClosureFirst => other.out_c.len().cmp(&self.out_c.len()),
@@ -489,21 +564,34 @@ pub fn compute_reach_sig(view: &ReachView<'_>, f_value: f64, policy_size: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::DomainTasks;
-    use std::collections::{BTreeSet, HashMap};
-
     fn dummy_node(kind: NodeKind, cost_lower: f64) -> ReachNode {
-        let domain = Rc::new(DomainTasks::new(vec![]));
-        let tn = Rc::new(HTN::new(BTreeSet::new(), vec![], domain, HashMap::new()));
-        ReachNode {
-            tn,
-            state: Rc::new(HashSet::new()),
-            kind,
-            prob_upper: 1.0,
-            cost_lower,
-            successors: vec![],
-            landmarks: vec![],
-        }
+        ReachNode { cost_lower, ..ReachNode::dummy(kind) }
+    }
+
+    #[test]
+    fn every_reachable_branch_needs_an_escape() {
+        use NodeKind::*;
+        let mut nodes = vec![
+            dummy_node(Assigned, 0.0),
+            dummy_node(Primitive, 0.0),
+            dummy_node(Assigned, 0.0),
+            dummy_node(Goal, 0.0),
+            dummy_node(Dead, 0.0),
+        ];
+        nodes[0].successors = vec![(1, 1.0), (3, 1.0)];
+        nodes[1].successors = vec![(2, 1.0)];
+        nodes[2].successors = vec![(1, 1.0)];
+        let mut scratch = EscapeScratch::default();
+
+        // The goal on one branch cannot rescue the trap on another.
+        assert!(!scratch.has_escape_routes(&ReachView::Full(&nodes)));
+        nodes[2].successors.push((3, 1.0));
+        assert!(scratch.has_escape_routes(&ReachView::Full(&nodes)));
+        // A frontier node can still be extended to reach a goal.
+        nodes[3].kind = Compound;
+        assert!(scratch.has_escape_routes(&ReachView::Full(&nodes)));
+        nodes[1].successors.push((4, 1.0));
+        assert!(!scratch.has_escape_routes(&ReachView::Full(&nodes)));
     }
 
     #[test]
@@ -543,5 +631,46 @@ mod tests {
         // Closed policy (out_c empty) → -(policy_size).
         let f3 = delta_nearest_f_value(&ReachView::Full(&[]), &[], 5);
         assert!((f3 - (-5.0)).abs() < 1e-9, "expected -5.0, got {f3}");
+    }
+
+    #[test]
+    fn frontier_scores_keep_the_first_node_on_ties() {
+        use super::super::FrontierOrder::*;
+        let frontier = [3, 1, 2, 0];
+        let reach = [(9.0, 1), (2.0, 3), (2.0, 1), (5.0, 4)].map(|(h, choices)| {
+            let mut node = dummy_node(NodeKind::Compound, h);
+            node.alternatives = choices;
+            node
+        });
+        assert_eq!(Fifo.select(&frontier, &reach), 3);
+        assert_eq!(Lifo.select(&frontier, &reach), 0);
+        assert_eq!(MinH.select(&frontier, &reach), 1);
+        assert_eq!(FewestAlternatives.select(&frontier, &reach), 2);
+    }
+
+    #[test]
+    fn smallest_policy_size_orders_heap_after_probability_and_guidance() {
+        let policy = |f_value, guidance, policy_size, insertion_order| PartialPolicyState {
+            base_reach: Rc::default(),
+            modification: None,
+            extension: vec![],
+            out_c: vec![],
+            policy_tail: None,
+            f_value,
+            guidance,
+            policy_size,
+            tiebreaker: TiebreakerKind::SmallestPolicySize,
+            insertion_order,
+        };
+        let mut heap = std::collections::BinaryHeap::new();
+        heap.push(policy(1.0, 0.0, 10, 0));
+        heap.push(policy(1.0, 0.0, 2, 2));
+        heap.push(policy(1.0, 0.0, 2, 1));
+        let first = heap.pop().unwrap();
+        assert_eq!((first.policy_size, first.insertion_order), (2, 1));
+        assert_eq!(heap.pop().unwrap().policy_size, 2);
+        assert_eq!(heap.pop().unwrap().policy_size, 10);
+        assert!(policy(0.9, 100.0, 10, 0) > policy(0.8, 0.0, 1, 0));
+        assert!(policy(1.0, 0.0, 10, 0) > policy(1.0, 1.0, 1, 0));
     }
 }

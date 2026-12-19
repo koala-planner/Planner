@@ -10,7 +10,6 @@ mod tests {
     use crate::domain::read_json_domain;
     use crate::search::{HeuristicType, SearchResult};
 
-
     fn check_fond(json_path: &str, heuristic: HeuristicType) {
         let problem = read_json_domain(json_path);
         let (result, _stats) = run(&problem, heuristic, TiebreakerKind::Combined);
@@ -57,5 +56,201 @@ mod tests {
     #[test]
     fn fond_lights_02_lmcut() {
         check_fond("test_domains/fond_lights_02.json", HeuristicType::HLMCut);
+    }
+
+    fn maxprob(name: &str, threshold: f64, h: HeuristicType) -> SearchResult {
+        let problem = read_json_domain(&format!("test_domains/{name}.json"));
+        super::super::run_maxprob(&problem, h, TiebreakerKind::Combined, threshold)
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn maxprob_retry_and_threshold() {
+        // Repeating until an exit gives 3e-9 / (3e-9 + 7e-9) = 0.3.
+        for (name, expected) in [
+            ("maxprob_slow_escape", 0.3),
+            ("prob_repeated_primitive", 0.75),
+        ] {
+            for h in [
+                HeuristicType::HMax,
+                HeuristicType::HAdd,
+                HeuristicType::HFF,
+                HeuristicType::HLMCut,
+            ] {
+                let SearchResult::Success(policy) = maxprob(name, expected, h) else {
+                    panic!("{name} should meet {expected}");
+                };
+                assert!((policy.success_probability - expected).abs() < 1e-13);
+            }
+            assert!(!maxprob(name, expected + 0.01, HeuristicType::HFF).is_success());
+        }
+    }
+
+    #[test]
+    fn maxprob_distinguishes_close_alternatives() {
+        for threshold in [0.0, 0.8000000001] {
+            let SearchResult::Success(policy) =
+                maxprob("maxprob_partial_precision", threshold, HeuristicType::HMax)
+            else {
+                panic!("the second method should win")
+            };
+            assert_eq!(policy.success_probability, 0.8000000002);
+            assert!(policy
+                .transitions
+                .iter()
+                .any(|(_, output)| output.method == "second"));
+        }
+    }
+
+    #[test]
+    fn maxprob_certainty_uses_positive_paths() {
+        for name in [
+            "maxprob_certain_roundoff",
+            "maxprob_recursive_plateau",
+            "prob_contingent_observation",
+        ] {
+            let SearchResult::Success(policy) = maxprob(name, 1.0, HeuristicType::HFF) else {
+                panic!("{name} has a certain solution");
+            };
+            assert_eq!(policy.success_probability, 1.0);
+        }
+        // Both methods round to one in binary64. The residual probability
+        // of failure is strictly smaller after the third attempt.
+        let name = "maxprob_rounded_one_choice";
+        assert!(!maxprob(name, 1.0, HeuristicType::HFF).is_success());
+        let SearchResult::Success(policy) = maxprob(name, 0.9, HeuristicType::HFF) else {
+            panic!("both methods exceed the threshold");
+        };
+        assert!(policy
+            .transitions
+            .iter()
+            .any(|(_, output)| output.method == "second_better"));
+    }
+
+    #[test]
+    fn maxprob_uses_only_positive_outcomes_and_rejects_invalid_weights() {
+        let problem = read_json_domain("test_domains/prob_repeated_primitive.json");
+        let solve = |weights, threshold| {
+            let attempt = problem.tasks.get_task(problem.tasks.get_id("attempt"));
+            if let crate::domain::Task::Primitive(action) = &mut *attempt.borrow_mut() {
+                action.probabilities = weights;
+            }
+            super::super::run_maxprob(
+                &problem,
+                HeuristicType::HFF,
+                TiebreakerKind::Combined,
+                threshold,
+            )
+        };
+        assert!(solve(vec![1.0, 0.0], 1.0).unwrap().0.is_success());
+        // FOND still has to account for the outcome that makes no progress.
+        assert!(!run(&problem, HeuristicType::HFF, TiebreakerKind::Combined)
+            .0
+            .is_success());
+        for weights in [
+            vec![1.0],
+            vec![-0.2, 1.2],
+            vec![0.5, 0.1],
+            vec![f64::NAN, 0.5],
+        ] {
+            assert!(solve(weights, 0.5).is_err());
+        }
+        for threshold in [-0.1, 1.1, f64::NAN] {
+            assert!(solve(vec![0.5, 0.5], threshold).is_err());
+        }
+    }
+
+    #[test]
+    fn bounded_retries_preserve_the_best_policy() {
+        use crate::domain::FONDProblem;
+        let tries = 18;
+        let mut methods = Vec::new();
+        let tasks: Vec<_> = (0..tries).map(|i| format!("loop{i}")).collect();
+        for (i, task) in tasks.iter().enumerate() {
+            let method = |name: &str, next| {
+                (
+                    format!("{name}{i}"),
+                    task.clone(),
+                    vec!["try".into(), next],
+                    vec![(0, 1)],
+                )
+            };
+            methods.push(method("stop", "check".into()));
+            if let Some(next) = tasks.get(i + 1) {
+                methods.push(method("continue", next.clone()));
+            }
+        }
+        let problem = FONDProblem::new(
+            vec!["done".into()],
+            vec![
+                (
+                    "try".into(),
+                    vec![],
+                    vec![(vec!["done".into()], vec![]), (vec![], vec![])],
+                    vec![0.5, 0.5],
+                ),
+                (
+                    "check".into(),
+                    vec!["done".into()],
+                    vec![(vec![], vec![])],
+                    vec![1.0],
+                ),
+            ],
+            methods,
+            tasks,
+            Default::default(),
+            "loop0".into(),
+        );
+        use super::super::{search, Dominance, Evaluator, FrontierOrder, Objective, SearchOrder};
+        for frontier in [FrontierOrder::Fifo, FrontierOrder::Lifo] {
+            let (answer, stats) = search(
+                &problem,
+                HeuristicType::HFF,
+                SearchOrder {
+                    tiebreaker: TiebreakerKind::Combined,
+                    frontier,
+                },
+                Objective::MaxProb {
+                    threshold: 0.0,
+                    evaluator: Evaluator::default(),
+                    seen: Some(Dominance::new(&problem)),
+                },
+            );
+            let SearchResult::Success(policy) = answer else {
+                panic!("retry policy missing")
+            };
+            assert_eq!(policy.success_probability, 1.0 - 0.5f64.powi(tries));
+            // There are exponentially many choices about when to stop after success.
+            assert!(stats.explored_nodes < 500);
+        }
+    }
+
+    #[test]
+    fn frontier_selection_preserves_both_objectives() {
+        use super::super::{run_maxprob, FrontierOrder, SearchOrder};
+        let observation = read_json_domain("test_domains/prob_contingent_observation.json");
+        let retry = read_json_domain("test_domains/maxprob_slow_escape.json");
+        for (name, frontier) in [
+            ("fifo", FrontierOrder::Fifo),
+            ("lifo", FrontierOrder::Lifo),
+            ("min-h", FrontierOrder::MinH),
+            ("fewest-alternatives", FrontierOrder::FewestAlternatives),
+        ] {
+            assert_eq!(name.parse::<FrontierOrder>(), Ok(frontier));
+            let order = SearchOrder {
+                tiebreaker: TiebreakerKind::Combined,
+                frontier,
+            };
+            assert!(run(&observation, HeuristicType::HFF, order).0.is_success());
+            for (problem, expected) in [(&observation, 1.0), (&retry, 0.3)] {
+                let (answer, _) = run_maxprob(problem, HeuristicType::HFF, order, 0.0).unwrap();
+                let SearchResult::Success(policy) = answer else {
+                    panic!("no policy with {name}")
+                };
+                assert!((policy.success_probability - expected).abs() < 1e-13);
+            }
+        }
+        assert!("unknown".parse::<FrontierOrder>().is_err());
     }
 }
