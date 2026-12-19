@@ -1,6 +1,6 @@
 #![allow(dead_code, unused_must_use)]
 use crate::domain::ClassicalDomain;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub struct GraphPlan<'a> {
@@ -15,9 +15,9 @@ pub struct GraphPlan<'a> {
 }
 
 impl<'a> GraphPlan<'a> {
-    // returns the membership index for alternating facts and actions layer as a
-    // tuple ((action_id->first occurance layer number), (fact_id -> first occurance index))
-    // returns None if there is no solution
+    /// Record the first layer of each fact and action in the relaxed graph.
+    /// Facts have even layers and actions have odd layers. Return None if
+    /// a goal cannot be reached.
     pub fn build_graph(
         domain: &'a ClassicalDomain,
         state: &HashSet<u32>,
@@ -27,7 +27,6 @@ impl<'a> GraphPlan<'a> {
         let n_facts = domain.facts.count() as usize;
 
         // Per-action and per-fact placement layers (u32::MAX = unplaced)
-        let mut action_placed: Vec<u32> = vec![u32::MAX; n_actions];
         let mut fact_placed: Vec<u32> = vec![u32::MAX; n_facts];
 
         let fact_to_actions = &domain.fact_to_actions;
@@ -36,16 +35,16 @@ impl<'a> GraphPlan<'a> {
         let mut layer_to_actions: HashMap<u32, Vec<usize>> = HashMap::new();
         let mut layer_to_facts: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut effect_to_actions: Vec<Vec<usize>> = vec![vec![]; n_facts];
-        let mut action_layer_vec: Vec<u32> = vec![u32::MAX; n_actions];
+        let mut action_layer = vec![u32::MAX; n_actions];
 
         // Seed with initial state facts at layer 0
-        let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
+        let mut facts = Vec::with_capacity(state.len());
         for &f in state.iter() {
             let fi = f as usize;
             if fi < n_facts && fact_placed[fi] == u32::MAX {
                 fact_placed[fi] = 0;
                 layer_to_facts.entry(0).or_default().push(f);
-                queue.push_back((f, 0));
+                facts.push(f);
             }
         }
 
@@ -55,53 +54,48 @@ impl<'a> GraphPlan<'a> {
             .filter(|&&f| (f as usize) >= n_facts || fact_placed[f as usize] == u32::MAX)
             .count();
 
-        // Event-driven BFS: propagate facts through actions
-        while let Some((fact_id, fact_layer)) = queue.pop_front() {
-            if remaining_goals == 0 {
-                break;
-            }
-            let f_idx = fact_id as usize;
-            if f_idx >= n_facts {
-                continue;
-            }
-            for &action_idx in &fact_to_actions[f_idx] {
-                if action_placed[action_idx] != u32::MAX {
-                    continue; // already placed
+        // No fact will trigger an action with no preconditions. Put these
+        // actions in layer 1 alongside those enabled by the initial facts.
+        let mut ready = domain.no_precondition_actions.clone();
+        let mut depth = 0;
+        while remaining_goals > 0 {
+            for fact in facts.drain(..) {
+                for &idx in &fact_to_actions[fact as usize] {
+                    precond_remaining[idx] -= 1;
+                    if precond_remaining[idx] == 0 {
+                        ready.push(idx);
+                    }
                 }
-                precond_remaining[action_idx] -= 1;
-                if precond_remaining[action_idx] == 0 {
-                    let action_layer = fact_layer + 1;
-                    action_placed[action_idx] = action_layer;
-                    action_layer_vec[action_idx] = action_layer;
-                    layer_to_actions.entry(action_layer).or_default().push(action_idx);
-                    let new_fact_layer = action_layer + 1;
-                    let action = &domain.actions[action_idx];
-                    if action.effect.is_empty() {
+            }
+            if ready.is_empty() {
+                return None;
+            }
+
+            // Finish the layer so FF can choose among all its achievers.
+            depth += 2;
+            for idx in ready.drain(..) {
+                action_layer[idx] = depth - 1;
+                layer_to_actions.entry(depth - 1).or_default().push(idx);
+                let Some(outcome) = domain.actions[idx].effect.first() else {
+                    continue;
+                };
+                for &effect in outcome.add.iter().flatten() {
+                    let ei = effect as usize;
+                    if ei >= n_facts {
                         continue;
                     }
-                    for &effect in action.effect[0].add.iter().flatten() {
-                        let ei = effect as usize;
-                        if ei < n_facts {
-                            effect_to_actions[ei].push(action_idx);
-                        }
-                        if ei < n_facts && fact_placed[ei] == u32::MAX {
-                            fact_placed[ei] = new_fact_layer;
-                            layer_to_facts.entry(new_fact_layer).or_default().push(effect);
-                            queue.push_back((effect, new_fact_layer));
-                            if goal.contains(&effect) {
-                                remaining_goals -= 1;
-                            }
+                    effect_to_actions[ei].push(idx);
+                    if fact_placed[ei] == u32::MAX {
+                        fact_placed[ei] = depth;
+                        layer_to_facts.entry(depth).or_default().push(effect);
+                        facts.push(effect);
+                        if goal.contains(&effect) {
+                            remaining_goals -= 1;
                         }
                     }
                 }
             }
         }
-
-        if remaining_goals > 0 {
-            return None;
-        }
-
-        let depth = fact_placed.iter().filter(|&&l| l != u32::MAX).cloned().max().unwrap_or(0);
 
         Some(GraphPlan {
             fact_placed,
@@ -110,7 +104,7 @@ impl<'a> GraphPlan<'a> {
             layer_to_actions,
             layer_to_facts,
             effect_to_actions,
-            action_layer: action_layer_vec,
+            action_layer,
         })
     }
 
@@ -259,5 +253,94 @@ mod test {
         domain.actions[3].effect = vec![];
         let graphplan = GraphPlan::build_graph(&domain, &HashSet::from([0]), &HashSet::from([4]));
         assert_eq!(graphplan.is_none(), true);
+    }
+
+    #[test]
+    fn empty_preconditions_start_a_chain_from_an_empty_state() {
+        let seed = PrimitiveAction::new(
+            "seed".into(),
+            1,
+            HashSet::new(),
+            vec![HashSet::from([0])],
+            vec![HashSet::new()],
+        );
+        let finish = PrimitiveAction::new(
+            "finish".into(),
+            1,
+            HashSet::from([0]),
+            vec![HashSet::from([1])],
+            vec![HashSet::new()],
+        );
+        let domain = ClassicalDomain::new(
+            Facts::new(vec!["ready".into(), "done".into()]),
+            vec![seed, finish],
+        );
+        let state = HashSet::new();
+        for (goal, expected) in [(HashSet::from([0]), 1.0), (HashSet::from([1]), 2.0)] {
+            assert_eq!(crate::heuristics::h_max(&domain, &state, &goal), expected);
+            assert_eq!(crate::heuristics::h_ff(&domain, &state, &goal), expected);
+        }
+
+        let goal = HashSet::from([1]);
+        let graph = GraphPlan::build_graph(&domain, &state, &goal).unwrap();
+        assert_eq!(graph.get_action_layer(1), HashSet::from([0]));
+        assert_eq!(graph.get_fact_layer(2), HashSet::from([0]));
+        assert_eq!(graph.get_action_layer(3), HashSet::from([1]));
+        assert_eq!(graph.get_fact_layer(4), HashSet::from([1]));
+        let solved = GraphPlan::build_graph(&domain, &goal, &goal).unwrap();
+        assert_eq!(solved.depth, 0);
+        assert!(solved.get_action_layer(1).is_empty());
+    }
+
+    #[test]
+    fn empty_preconditions_and_initial_facts_enable_the_same_layer() {
+        let action = |name: &str, pre, add| {
+            PrimitiveAction::new(name.into(), 1, pre, vec![add], vec![HashSet::new()])
+        };
+        let domain = ClassicalDomain::new(
+            Facts::new(vec!["start".into(), "left".into(), "right".into()]),
+            vec![
+                action("both", HashSet::from([0]), HashSet::from([1, 2])),
+                action("left", HashSet::new(), HashSet::from([1])),
+                action("right", HashSet::new(), HashSet::from([2])),
+            ],
+        );
+        let state = HashSet::from([0]);
+        let goal = HashSet::from([1, 2]);
+        let graph = GraphPlan::build_graph(&domain, &state, &goal).unwrap();
+        assert_eq!(graph.get_action_layer(1), HashSet::from([0, 1, 2]));
+        assert_eq!(crate::heuristics::h_ff(&domain, &state, &goal), 1.0);
+        assert_eq!(crate::heuristics::h_ff(&domain, &HashSet::new(), &goal), 2.0);
+        assert_eq!(crate::heuristics::h_max(&domain, &HashSet::new(), &goal), 1.0);
+    }
+
+    #[test]
+    fn final_layer_includes_all_achievers() {
+        // From fact 0, produce 1 before 2. The two separate achievers fire
+        // first. The joint achiever has the lowest index at the same layer.
+        let action = |name: &str, pre, add| {
+            PrimitiveAction::new(
+                name.into(),
+                1,
+                HashSet::from([pre]),
+                vec![add],
+                vec![HashSet::new()],
+            )
+        };
+        let domain = ClassicalDomain::new(
+            Facts::new((0..5).map(|i| i.to_string()).collect()),
+            vec![
+                action("joint", 2, HashSet::from([3, 4])),
+                action("left", 1, HashSet::from([3])),
+                action("right", 1, HashSet::from([4])),
+                action("first", 0, HashSet::from([1])),
+                action("second", 0, HashSet::from([2])),
+            ],
+        );
+        let state = HashSet::from([0]);
+        let goals = HashSet::from([3, 4]);
+        let graph = GraphPlan::build_graph(&domain, &state, &goals).unwrap();
+        assert_eq!(graph.get_action_layer(3), HashSet::from([0, 1, 2]));
+        assert_eq!(crate::heuristics::h_ff(&domain, &state, &goals), 2.0);
     }
 }
