@@ -9,6 +9,8 @@ pub struct ClassicalDomain {
     pub actions: Vec<PrimitiveAction>,
     pub fact_to_actions: Vec<Vec<usize>>,
     pub precond_counts: Vec<u32>,
+    /// These actions have no entries in fact_to_actions.
+    pub(crate) no_precondition_actions: Vec<usize>,
 }
 
 impl ClassicalDomain {
@@ -17,7 +19,11 @@ impl ClassicalDomain {
         let n_actions = actions.len();
         let mut fact_to_actions: Vec<Vec<usize>> = vec![vec![]; n_facts];
         let mut precond_counts: Vec<u32> = vec![0; n_actions];
+        let mut no_precondition_actions = Vec::new();
         for (i, action) in actions.iter().enumerate() {
+            if action.pre_cond.is_empty() {
+                no_precondition_actions.push(i);
+            }
             precond_counts[i] = action.pre_cond.len() as u32;
             for &f in action.pre_cond.iter() {
                 if (f as usize) < n_facts {
@@ -25,7 +31,13 @@ impl ClassicalDomain {
                 }
             }
         }
-        ClassicalDomain { facts, actions, fact_to_actions, precond_counts }
+        ClassicalDomain {
+            facts,
+            actions,
+            fact_to_actions,
+            precond_counts,
+            no_precondition_actions,
+        }
     }
 
     pub fn delete_relax(&self) -> ClassicalDomain {
