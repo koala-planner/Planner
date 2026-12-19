@@ -1,0 +1,21 @@
+{
+  "state_features": ["done"],
+  "mutex_groups": [], "further_strict_mutex_groups": [],
+  "further_non_strict_mutex_groups": [], "known_invariants": [],
+  "actions": {
+    "attempt": {"cost": 1, "precond": [], "effects": [
+      {"add_eff": {"unconditional": ["done"], "conditional": []}, "del_eff": {"unconditional": [], "conditional": []}},
+      {"add_eff": {"unconditional": [], "conditional": []}, "del_eff": {"unconditional": [], "conditional": []}}
+    ], "probability": [0.9999999999999998, 2.220446049250313e-16]},
+    "gate": {"cost": 1, "precond": ["done"], "effects": [
+      {"add_eff": {"unconditional": [], "conditional": []}, "del_eff": {"unconditional": [], "conditional": []}}
+    ], "probability": [1.0]}
+  },
+  "initial_state": [], "goal": [], "initial_abstract_task": "root",
+  "methods": {
+    "first_worse": {"task": "root", "subtasks": ["attempt", "attempt", "gate"], "orderings": [[0, 1], [1, 2]]},
+    "second_better": {"task": "root", "subtasks": ["delayed"], "orderings": []},
+    "finish": {"task": "delayed", "subtasks": ["attempt", "attempt", "attempt", "gate"], "orderings": [[0, 1], [1, 2], [2, 3]]}
+  },
+  "tasks": ["root", "delayed"]
+}

@@ -257,8 +257,10 @@ pub struct PartialPolicyState {
     pub out_c: Vec<usize>,
     /// Singly-linked list of assignments made so far.
     pub policy_tail: Option<Rc<PolicyLink>>,
-    /// f(π) = V[0] from Bellman VI with out_c nodes pinned at prob_upper.
+    /// Higher is better. MaxProb uses the root probability bound.
     pub f_value: f64,
+    /// Lower is better on a probability plateau. Always zero for FOND.
+    pub guidance: f64,
     /// Number of compound-node assignments in policy_tail (i.e. |π|).
     pub policy_size: usize,
     /// Which secondary criterion to use when f-values tie.
@@ -285,19 +287,10 @@ impl PartialPolicyState {
         reach
     }
 
-    /// Compute V[0] (value of the initial reach node) via pessimistic
-    /// Bellman value iteration on the reach graph:
-    ///
-    ///   Goal      → V = 1.0  (fixed)
-    ///   Dead      → V = 0.0  (fixed)
-    ///   Compound  → V = prob_upper  (fixed — admissible upper bound)
-    ///   Assigned, Primitive → V = Σ p_i · V[successor_i]  (iterate)
-    ///
-    /// Initialises non-fixed nodes at 0.0 (pessimistic) and iterates
-    /// until |ΔV| < 1e-12, giving the MaxProb-correct value for both
-    /// acyclic and cyclic reach graphs.
-    #[allow(dead_code)]
-    fn compute_f_by_vi(view: &ReachView<'_>) -> f64 {
+    /// Reference calculation for small, well-conditioned test cases.
+    /// A fixed iteration budget cannot certify slowly escaping cycles.
+    #[cfg(test)]
+    pub(super) fn compute_f_by_vi(view: &ReachView<'_>) -> f64 {
         let n = view.len();
         if n == 0 {
             return 1.0; // empty problem — trivially solved
@@ -421,6 +414,10 @@ impl Ord for PartialPolicyState {
             .unwrap_or(Ordering::Equal);
         if f_ord != Ordering::Equal {
             return f_ord;
+        }
+        let guidance = other.guidance.total_cmp(&self.guidance);
+        if guidance != Ordering::Equal {
+            return guidance;
         }
         // Tiebreaker (configurable):
         let tb = match self.tiebreaker {

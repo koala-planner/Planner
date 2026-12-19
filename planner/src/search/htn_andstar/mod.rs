@@ -1,241 +1,299 @@
 mod domain_tests;
-mod reach;
-use reach::{Index, ReachBuilder};
 pub(crate) mod partial_policy;
+mod probability;
+mod reach;
 
 use std::collections::{BinaryHeap, HashSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::domain::FONDProblem;
-
+use super::{
+    progress, ConnectionLabel, HeuristicType, Policy, PolicyNode, PolicyOutput, SearchResult,
+    SearchStats,
+};
+use crate::domain::{FONDProblem, Task};
 pub use partial_policy::TiebreakerKind;
 use partial_policy::{
-    compute_reach_sig, delta_nearest_f_value, make_key, EscapeScratch,
-    PartialPolicyState, PolicyAssignment, PolicyLink, ReachSig, ReachView,
+    compute_reach_sig, delta_nearest_f_value, make_key, EscapeScratch, PartialPolicyState,
+    PolicyAssignment, PolicyLink, ReachSig, ReachView,
 };
-
-use super::progress;
-use super::{
-    ConnectionLabel, HeuristicType, Policy, PolicyNode, PolicyOutput,
-    SearchResult, SearchStats,
-};
+use probability::{Evaluator, Value};
+use reach::{Index, ReachBuilder};
 
 /// Search for a strong-cyclic FOND policy under fair outcomes.
 pub fn run(
     problem: &FONDProblem,
-    h_type: HeuristicType,
+    heuristic: HeuristicType,
     tiebreaker: TiebreakerKind,
 ) -> (SearchResult, SearchStats) {
-    run_internal(problem, h_type, tiebreaker)
+    search(
+        problem,
+        heuristic,
+        tiebreaker,
+        Objective::Fond {
+            escape: EscapeScratch::default(),
+            seen: HashSet::new(),
+        },
+    )
 }
 
-fn run_internal(
+/// Maximise success probability. A threshold filters unacceptable answers,
+/// but the first policy meeting it may still be improved.
+pub fn run_maxprob(
     problem: &FONDProblem,
-    h_type: HeuristicType,
+    heuristic: HeuristicType,
     tiebreaker: TiebreakerKind,
-) -> (SearchResult, SearchStats) {
-    let start_time = Instant::now();
-    let mut builder = ReachBuilder::new(problem, h_type);
-    let (init_reach, init_out_c) = builder.initial(problem);
-    let init_view = ReachView::Full(&init_reach);
-    let f_value = delta_nearest_f_value(&init_view, &init_out_c, 0);
-    let init_sig = compute_reach_sig(&init_view, f_value, 0);
-    drop(init_view);
-
-    // Root state: no parent, so base_reach is empty; full reach lives in extension.
-    let mut next_id: u64 = 0;
-    let pi_i = PartialPolicyState {
-        base_reach: Rc::new(Vec::new()),
-        modification: None,
-        extension: init_reach,
-        out_c: init_out_c,
-        policy_tail: None,
-        f_value,
-        policy_size: 0,
+    threshold: f64,
+) -> Result<(SearchResult, SearchStats), String> {
+    if !(0.0..=1.0).contains(&threshold) {
+        return Err("AND* requires a threshold between 0 and 1".into());
+    }
+    for task in problem.tasks.get_all_tasks() {
+        if let Task::Primitive(action) = &*task.borrow() {
+            let p = &action.probabilities;
+            if p.len() != action.effect.len().max(1)
+                || p.iter().any(|x| !(0.0..=1.0).contains(x))
+                || (p.iter().sum::<f64>() - 1.0).abs() > 1e-12
+            {
+                return Err(format!("Invalid outcome probabilities for {}", action.name));
+            }
+        }
+    }
+    Ok(search(
+        problem,
+        heuristic,
         tiebreaker,
-        insertion_order: next_id,
-    };
-    next_id += 1;
+        Objective::MaxProb {
+            threshold,
+            evaluator: Evaluator::default(),
+        },
+    ))
+}
 
-    let mut open: BinaryHeap<PartialPolicyState> = BinaryHeap::new();
-    let mut seen: HashSet<ReachSig> = HashSet::new();
-    seen.insert(init_sig);
-    open.push(pi_i);
+enum Objective {
+    Fond {
+        escape: EscapeScratch,
+        seen: HashSet<ReachSig>,
+    },
+    MaxProb {
+        threshold: f64,
+        evaluator: Evaluator,
+    },
+}
 
-    let mut explored = 0u32;
-    let mut escape = EscapeScratch::default();
+struct Score {
+    priority: f64,
+    guidance: f64,
+    completion: Option<Value>,
+}
 
-    // A closed policy must still pass the goal-reachability check.
-    let mut best_closed_prob: f64 = -1.0;
-    let mut best_closed_policy: Option<PartialPolicyState> = None;
+struct Solution {
+    value: Value,
+    tail: Option<Rc<PolicyLink>>,
+}
+
+impl Objective {
+    /// Evaluate a child before committing its reach graph to the open list.
+    /// FOND prunes any trapped branch. MaxProb only loses its probability mass.
+    fn consider(
+        &mut self,
+        view: &ReachView<'_>,
+        frontier: &[usize],
+        size: usize,
+        incumbent: Option<&Solution>,
+    ) -> Option<Score> {
+        match self {
+            Self::Fond { escape, seen } => {
+                if !escape.has_escape_routes(view) {
+                    return None;
+                }
+                let f = delta_nearest_f_value(view, frontier, size);
+                seen.insert(compute_reach_sig(view, f, size))
+                    .then_some(Score {
+                        priority: f,
+                        guidance: 0.0,
+                        completion: None,
+                    })
+            }
+            Self::MaxProb {
+                threshold,
+                evaluator,
+            } => {
+                let value = evaluator.evaluate(view);
+                if !value.meets(*threshold)
+                    || incumbent.is_some_and(|best| !value.improves(best.value))
+                {
+                    return None;
+                }
+                // Depth prevents an infinite recursive dive on an equal-bound
+                // plateau. Distance only breaks ties and never prunes a policy.
+                let distance = frontier
+                    .iter()
+                    .map(|&i| view.get(i).cost_lower)
+                    .filter(|h| h.is_finite())
+                    .fold(0.0, f64::max);
+                let guidance = size as f64 + 100.0 * distance;
+                Some(Score {
+                    priority: value.success,
+                    guidance,
+                    completion: frontier.is_empty().then_some(value),
+                })
+            }
+        }
+    }
+}
+
+fn search(
+    problem: &FONDProblem,
+    heuristic: HeuristicType,
+    tiebreaker: TiebreakerKind,
+    mut objective: Objective,
+) -> (SearchResult, SearchStats) {
+    let start = Instant::now();
+    let probabilistic = matches!(objective, Objective::MaxProb { .. });
+    let mut builder = ReachBuilder::new(problem, heuristic, probabilistic);
+    let (initial, frontier) = builder.initial(problem);
+    let mut incumbent = None;
+    let mut open = BinaryHeap::new();
+    let mut next_id = 0;
+    let mut explored = 0;
+
+    if let Some(score) = objective.consider(&ReachView::Full(&initial), &frontier, 0, None) {
+        if let Some(value) = score.completion {
+            incumbent = Some(Solution { value, tail: None });
+        } else {
+            open.push(PartialPolicyState {
+                base_reach: Rc::default(),
+                modification: None,
+                extension: initial,
+                out_c: frontier,
+                policy_tail: None,
+                f_value: score.priority,
+                guidance: score.guidance,
+                policy_size: 0,
+                tiebreaker,
+                insertion_order: next_id,
+            });
+        }
+    }
 
     while let Some(pi) = open.pop() {
-        explored += 1;
-
-        if explored % 10_000 == 0 {
-            eprintln!(
-                "[AND*] explored={} | open={} | est_cost={:.1} | found_plan={} | {:.1}s",
-                explored,
-                open.len(),
-                -pi.f_value,
-                best_closed_prob >= 1.0,
-                start_time.elapsed().as_secs_f64()
-            );
-        }
-
-        // ── Closed policy found ────────────────────────────────────────────
-        if pi.is_closed() {
-            let reach = pi.reconstruct_reach();
-            if escape.has_escape_routes(&ReachView::Full(&reach)) {
-                best_closed_prob = 1.0;
-                best_closed_policy = Some(pi);
-                eprintln!(
-                    "[AND*] new best closed: prob={:.6} | explored={} | {:.1}s",
-                    best_closed_prob,
-                    explored,
-                    start_time.elapsed().as_secs_f64()
-                );
+        if let Some(best) = &incumbent {
+            // Two values may both round to 1.0 but have different tiny losses.
+            if pi.f_value < best.value.success
+                || best.value.failure == 0.0
+                || (pi.f_value == best.value.success && pi.f_value < 1.0)
+            {
                 break;
             }
-            continue; // improper (trapped cycle) — keep searching
         }
-
-        // ── Reconstruct this state's full reach (clone-on-pop) ─────────────
-        let reach = pi.reconstruct_reach();
-        let reach_rc = Rc::new(reach);
-
-        let index_map: Index = reach_rc
+        explored += 1;
+        if explored % 10_000 == 0 {
+            eprintln!(
+                "[AND*] explored={explored} open={} priority={} elapsed={:.1}s",
+                open.len(),
+                pi.f_value,
+                start.elapsed().as_secs_f64(),
+            );
+        }
+        if pi.is_closed() {
+            // FOND orders closed policies by size. MaxProb records closed
+            // children immediately so they can bound the rest of the search.
+            incumbent = Some(Solution {
+                value: Value {
+                    success: 1.0,
+                    failure: 0.0,
+                },
+                tail: pi.policy_tail,
+            });
+            break;
+        }
+        let parent = Rc::new(pi.reconstruct_reach());
+        let index: Index = parent
             .iter()
             .enumerate()
             .map(|(i, node)| (make_key(&node.tn, &node.state), i))
             .collect();
-
-        // ── Expand first unresolved compound node lazily ───────────────────
-        let node_idx = pi.out_c[0];
-        let node_tn = reach_rc[node_idx].tn.clone();
-        let node_state = reach_rc[node_idx].state.clone();
-
-        // Algorithm 3: try ALL connectors from progress() — both compound decompositions
-        // and primitive executions.  Each is a candidate assignment for the OR node at
-        // out_c[0].
-        let expansions = progress(node_tn.clone(), node_state.clone());
-        let total_connectors = expansions.len();
-        let mut last_heartbeat = Instant::now();
-
-        for (conn_i, expansion) in expansions.iter().enumerate() {
-            if last_heartbeat.elapsed() >= Duration::from_secs(2) {
-                eprintln!(
-                    "[AND*] explored={} | expanding {}/{} | open={} | elapsed={:.1}s",
-                    explored,
-                    conn_i + 1,
-                    total_connectors,
-                    open.len(),
-                    start_time.elapsed().as_secs_f64()
-                );
-                last_heartbeat = Instant::now();
-            }
-
-            let mut new_out_c = pi.out_c[1..].to_vec();
-            let (modified_node, extension) = builder.assign(
-                &index_map, &reach_rc[node_idx], expansion, &mut new_out_c,
-            );
-            // View the parent reach + modified node + extension as a single
-            // virtual reach for the f-value / signature / properness checks,
-            // without ever materialising a full Vec<ReachNode>.
-            let new_view = ReachView::Incremental {
-                parent: &reach_rc,
-                modified_idx: node_idx,
-                modified: &modified_node,
+        let selected = pi.out_c[0];
+        let node = &parent[selected];
+        for connector in progress(node.tn.clone(), node.state.clone()) {
+            let mut frontier = pi.out_c[1..].to_vec();
+            let (assigned, extension) = builder.assign(&index, node, &connector, &mut frontier);
+            let view = ReachView::Incremental {
+                parent: &parent,
+                modified_idx: selected,
+                modified: &assigned,
                 extension: &extension,
             };
-            // ── Early deadlock detection (MinCost only) ──────────────────────
-            // Extending the frontier cannot rescue an already trapped branch.
-            if !escape.has_escape_routes(&new_view) {
+            let size = pi.policy_size + 1;
+            let Some(score) = objective.consider(&view, &frontier, size, incumbent.as_ref()) else {
+                continue;
+            };
+            let tail = Some(Rc::new(PolicyLink {
+                parent: pi.policy_tail.clone(),
+                assignment: PolicyAssignment {
+                    tn_snapshot: node.tn.clone(),
+                    state: node.state.clone(),
+                    label: connector.connection_label,
+                },
+            }));
+            if let Some(value) = score.completion {
+                incumbent = Some(Solution { value, tail });
+                if value.failure == 0.0 {
+                    break;
+                }
                 continue;
             }
-            let new_f = delta_nearest_f_value(&new_view, &new_out_c, pi.policy_size + 1);
-
-            // Signature f-value for deduplication.
-            // MaxProb: use the VI probability (already computed as new_f).
-            // MinCost (FOND): use delta_nearest directly — the reach graph topology
-            // (compound node states + TN structures in compute_reach_sig) already
-            // fully distinguishes reach graphs. VI is binary-valued in FOND and adds
-            // no extra discrimination, and the reference implementation (Messa &
-            // Pereira) uses only structural state IDs, not VI values, for signatures.
-            let sig_f = new_f;
-            let sig = compute_reach_sig(&new_view, sig_f, pi.policy_size + 1);
-            drop(new_view);
-            if !seen.contains(&sig) {
-                seen.insert(sig);
-
-                let new_link = Rc::new(PolicyLink {
-                    parent: pi.policy_tail.clone(),
-                    assignment: PolicyAssignment {
-                        tn_snapshot: node_tn.clone(),
-                        state: node_state.clone(),
-                        label: expansion.connection_label.clone(),
-                    },
-                });
-                open.push(PartialPolicyState {
-                    base_reach: Rc::clone(&reach_rc), // shared, O(1)
-                    modification: Some((node_idx, modified_node)),
-                    extension,
-                    out_c: new_out_c,
-                    policy_tail: Some(new_link),
-                    f_value: new_f,
-                    policy_size: pi.policy_size + 1,
-                    tiebreaker,
-                    insertion_order: next_id,
-                });
-                next_id += 1;
-            }
-        }
-        // reach_rc is dropped here; its refcount falls to zero once all
-        // children created above are either popped or pruned.
-    }
-
-    // Return the best closed policy found (if any and above threshold).
-    if let Some(best_pi) = best_closed_policy {
-        if best_closed_prob >= 1.0 - 1e-12 {
-            let mut transitions: Vec<(PolicyNode, PolicyOutput)> = vec![];
-            let mut cur = best_pi.policy_tail.as_ref();
-            while let Some(link) = cur {
-                let a = &link.assignment;
-                let state_strings: HashSet<String> = a
-                    .state
-                    .iter()
-                    .map(|id| problem.facts.get_fact(*id).clone())
-                    .collect();
-                let (task, method) = match &a.label {
-                    ConnectionLabel::Decomposition(t, m) => (t.clone(), m.clone()),
-                    ConnectionLabel::Execution(action, _) => (action.clone(), String::new()),
-                };
-                transitions.push((
-                    PolicyNode {
-                        tn: a.tn_snapshot.clone(),
-                        state: state_strings,
-                    },
-                    PolicyOutput { task, method },
-                ));
-                cur = link.parent.as_ref();
-            }
-            let makespan = transitions.len() as u16;
-            let policy = Policy {
-                transitions,
-                makespan,
-                success_probability: best_closed_prob,
-            };
-            return (
-                SearchResult::Success(policy),
-                make_stats(explored, start_time, Some(best_closed_prob)),
-            );
+            next_id += 1;
+            open.push(PartialPolicyState {
+                base_reach: parent.clone(),
+                modification: Some((selected, assigned)),
+                extension,
+                out_c: frontier,
+                policy_tail: tail,
+                f_value: score.priority,
+                guidance: score.guidance,
+                policy_size: size,
+                tiebreaker,
+                insertion_order: next_id,
+            });
         }
     }
 
+    let Some(solution) = incumbent else {
+        return (SearchResult::NoSolution, make_stats(explored, start, None));
+    };
+    let success_probability = solution.value.success;
+    let mut transitions = Vec::new();
+    let mut current = solution.tail.as_ref();
+    while let Some(link) = current {
+        let a = &link.assignment;
+        let state = a
+            .state
+            .iter()
+            .map(|&id| problem.facts.get_fact(id).clone())
+            .collect();
+        let (task, method) = match &a.label {
+            ConnectionLabel::Decomposition(t, m) => (t.clone(), m.clone()),
+            ConnectionLabel::Execution(action, _) => (action.clone(), String::new()),
+        };
+        transitions.push((
+            PolicyNode {
+                tn: a.tn_snapshot.clone(),
+                state,
+            },
+            PolicyOutput { task, method },
+        ));
+        current = link.parent.as_ref();
+    }
+    let policy = Policy {
+        makespan: transitions.len() as u16,
+        transitions,
+        success_probability,
+    };
     (
-        SearchResult::NoSolution,
-        make_stats(explored, start_time, None),
+        SearchResult::Success(policy),
+        make_stats(explored, start, Some(success_probability)),
     )
 }
 
@@ -255,9 +313,9 @@ fn make_stats(explored: u32, start_time: Instant, prob: Option<f64>) -> SearchSt
 mod tests {
     use super::run;
     use super::TiebreakerKind;
+    use crate::domain::{CompoundTask, Method, PrimitiveAction, Task, HTN};
     use crate::domain::{DomainTasks, FONDProblem, Facts};
     use crate::search::{HeuristicType, SearchResult};
-    use crate::domain::{CompoundTask, Method, PrimitiveAction, Task, HTN};
     use std::collections::{BTreeSet, HashMap, HashSet};
     use std::rc::Rc;
 
@@ -271,11 +329,26 @@ mod tests {
             let problem = FONDProblem::new(
                 vec![won.clone()],
                 vec![
-                    ("try".into(), vec![], vec![(on_success, vec![]), (vec![], vec![])], vec![0.5, 0.5]),
-                    ("finish".into(), vec![won], vec![(vec![], vec![])], vec![1.0]),
+                    (
+                        "try".into(),
+                        vec![],
+                        vec![(on_success, vec![]), (vec![], vec![])],
+                        vec![0.5, 0.5],
+                    ),
+                    (
+                        "finish".into(),
+                        vec![won],
+                        vec![(vec![], vec![])],
+                        vec![1.0],
+                    ),
                 ],
                 vec![
-                    ("retry".into(), "top".into(), vec!["try".into(), "top".into()], vec![(0, 1)]),
+                    (
+                        "retry".into(),
+                        "top".into(),
+                        vec!["try".into(), "top".into()],
+                        vec![(0, 1)],
+                    ),
                     ("stop".into(), "top".into(), vec!["finish".into()], vec![]),
                 ],
                 vec!["top".into()],
@@ -300,20 +373,43 @@ mod tests {
             let problem = FONDProblem::new(
                 vec![available.clone()],
                 vec![
-                    ("erase".into(), vec![], vec![(vec![], vec![available.clone()])], vec![1.0]),
-                    ("use".into(), vec![available.clone()], vec![(vec![], vec![])], vec![1.0]),
+                    (
+                        "erase".into(),
+                        vec![],
+                        vec![(vec![], vec![available.clone()])],
+                        vec![1.0],
+                    ),
+                    (
+                        "use".into(),
+                        vec![available.clone()],
+                        vec![(vec![], vec![])],
+                        vec![1.0],
+                    ),
                 ],
-                vec![("both".into(), "top".into(), order.map(String::from).to_vec(), vec![])],
+                vec![(
+                    "both".into(),
+                    "top".into(),
+                    order.map(String::from).to_vec(),
+                    vec![],
+                )],
                 vec!["top".into()],
                 HashSet::from([available]),
                 "top".into(),
             );
-            for h in [HeuristicType::HMax, HeuristicType::HAdd, HeuristicType::HFF, HeuristicType::HLMCut] {
+            for h in [
+                HeuristicType::HMax,
+                HeuristicType::HAdd,
+                HeuristicType::HFF,
+                HeuristicType::HLMCut,
+            ] {
                 let (answer, _) = run(&problem, h, TiebreakerKind::Combined);
                 let SearchResult::Success(policy) = answer else {
                     panic!("use then erase must work for {order:?}");
                 };
-                assert!(policy.transitions.iter().any(|(_, output)| output.task == "use"));
+                assert!(policy
+                    .transitions
+                    .iter()
+                    .any(|(_, output)| output.task == "use"));
             }
         }
     }
@@ -525,12 +621,14 @@ mod tests {
         // delta = max(5+0, 2+1) = 5
         // min_out_c_h = 2.0, min_h_term = 1, lb = max(5, 5+1) = 6  → f = -6.0
         use super::partial_policy::{NodeKind, ReachNode};
-        let dummy_tn = || Rc::new(HTN::new(
-            std::collections::BTreeSet::new(),
-            vec![],
-            Rc::new(DomainTasks::new(vec![])),
-            HashMap::new(),
-        ));
+        let dummy_tn = || {
+            Rc::new(HTN::new(
+                std::collections::BTreeSet::new(),
+                vec![],
+                Rc::new(DomainTasks::new(vec![])),
+                HashMap::new(),
+            ))
+        };
         let reach = vec![
             ReachNode {
                 tn: dummy_tn(),

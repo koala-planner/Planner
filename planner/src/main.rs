@@ -68,10 +68,15 @@ fn main() {
                 println!("Running CFC_REV* flexible solver");
                 cfc_rev_star(&problem, h_type)
             }
+            "--andstar" => {
+                println!("Running HTN-AND* MaxProb solver");
+                let threshold = value_of(&args, "--threshold").unwrap_or(1.0);
+                htn_andstar(&problem, h_type, tiebreaker, Some(threshold))
+            }
             "--andstar-fond" => {
                 println!("Running HTN-AND* FOND solver (min-cost)");
                 println!("Tiebreaker: {:?}", tiebreaker);
-                htn_andstar_fond(&problem, h_type, tiebreaker)
+                htn_andstar(&problem, h_type, tiebreaker, None)
             }
             "--harp" => {
                 println!("Running HARP threshold solver");
@@ -118,17 +123,36 @@ fn ao_star(problem: &FONDProblem, h_type: HeuristicType) {
     }
 }
 
-fn htn_andstar_fond(problem: &FONDProblem, h_type: HeuristicType, tiebreaker: TiebreakerKind) {
-    let (solution, stats) = search::htn_andstar::run(problem, h_type, tiebreaker);
+fn htn_andstar(
+    problem: &FONDProblem,
+    h_type: HeuristicType,
+    tiebreaker: TiebreakerKind,
+    threshold: Option<f64>,
+) {
+    let (solution, stats) = match threshold {
+        None => search::htn_andstar::run(problem, h_type, tiebreaker),
+        Some(rho) => search::htn_andstar::run_maxprob(problem, h_type, tiebreaker, rho)
+            .unwrap_or_else(|message| {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }),
+    };
     print!("{}", stats);
     match solution {
         SearchResult::Success(x) => {
             println!("makespan: {}", x.makespan);
             println!("policy entries: {}", x.transitions.len());
             print!("{}", x);
+            if threshold.is_some() {
+                println!("MaxProb: {}", x.success_probability);
+            }
         }
         SearchResult::NoSolution => {
-            println!("Problem has no solution");
+            if let Some(rho) = threshold {
+                println!("No solution meets the probability threshold of {rho}");
+            } else {
+                println!("Problem has no solution");
+            }
         }
     }
 }

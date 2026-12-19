@@ -13,6 +13,29 @@ To solve a planning problem ```/path/to/file/problem.hddl``` in domain ```/path/
 
 ```python solve.py /path/to/file/doamin.hddl /path/to/file/problem.hddl```
 
+## AND* policies
+
+Use `--andstar-fond` for a strong-cyclic policy under fair outcomes. Every
+reachable configuration must have a path to completion. Use `--andstar` to
+maximise the probability of completing the task network. Its inclusive
+`--threshold` defaults to 1. Set it to 0 to allow any success probability.
+
+```sh
+cargo build --release --locked --manifest-path planner/Cargo.toml
+python3 solve.py tests/coin/domain.hddl tests/coin/problem.hddl --andstar --ff --threshold 0.36
+planner/target/release/planner planner/test_domains/fond_lights_01.json --andstar-fond --ff
+```
+
+The coin problem needs two heads in succession. Its optimum is 0.36, so a
+threshold of 0.37 rules it out. Use complete probability distributions, including
+any explicit no-op outcomes. MaxProb evaluates retries by propagating probability
+through strongly connected components of each partial policy. A cycle with no
+exit contributes zero. A finite solution need not exist for an unbounded
+recursive task network, and the search may run indefinitely.
+
+Both modes record choices of methods and executions. A sole applicable primitive
+with no competing method executes automatically. The policy omits those forced steps.
+
 # References
 [^1]: [Flexible FOND HTN Planning: A Complexity Analysis](https://bercher.net/publications/2022/Chen2022FlexibleFONDHTNs.pdf)
 

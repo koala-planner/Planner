@@ -1,0 +1,72 @@
+{
+  "state_features": [
+    "ready"
+  ],
+  "mutex_groups": [],
+  "further_strict_mutex_groups": [],
+  "further_non_strict_mutex_groups": [],
+  "known_invariants": [],
+  "actions": {
+    "noop": {
+      "cost": 1,
+      "precond": [
+        "ready"
+      ],
+      "effects": [
+        {
+          "add_eff": {
+            "unconditional": [],
+            "conditional": []
+          },
+          "del_eff": {
+            "unconditional": [],
+            "conditional": []
+          }
+        }
+      ],
+      "probability": [
+        1.0
+      ]
+    }
+  },
+  "initial_state": [
+    "ready"
+  ],
+  "goal": [
+    "-1"
+  ],
+  "initial_abstract_task": "S",
+  "methods": {
+    "a_grow": {
+      "task": "S",
+      "subtasks": [
+        "S",
+        "noop"
+      ],
+      "orderings": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    "z_finish": {
+      "task": "S",
+      "subtasks": [
+        "T"
+      ],
+      "orderings": []
+    },
+    "t_finish": {
+      "task": "T",
+      "subtasks": [
+        "noop"
+      ],
+      "orderings": []
+    }
+  },
+  "tasks": [
+    "S",
+    "T"
+  ]
+}

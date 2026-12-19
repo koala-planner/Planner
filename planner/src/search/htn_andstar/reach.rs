@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use super::partial_policy::{make_key, HCache, MemoKey, NodeKind, ReachNode};
-use crate::domain::{FONDProblem, HTN};
+use crate::domain::{FONDProblem, Task, HTN};
 use crate::heuristics::LandmarkCuts;
 use crate::relaxation::{OutcomeDeterminizer, RelaxedComposition};
 use crate::search::{
@@ -43,7 +43,27 @@ impl<'a> Extension<'a> {
         i
     }
 
-    fn outcomes(&mut self, connector: &NodeExpansion) -> Vec<(usize, f64)> {
+    fn outcomes(&mut self, connector: &NodeExpansion, probabilistic: bool) -> Vec<(usize, f64)> {
+        // Progression returns one state per effect in the original order.
+        // An impossible outcome cannot introduce a decision or a dead end.
+        if let (true, ConnectionLabel::Execution(name, _)) =
+            (probabilistic, &connector.connection_label)
+        {
+            let tasks = &connector.tn.domain;
+            let task = tasks.get_task(tasks.get_id(name)).borrow();
+            let Task::Primitive(action) = &*task else {
+                unreachable!()
+            };
+            debug_assert_eq!(action.probabilities.len(), connector.states.len());
+            return connector
+                .states
+                .iter()
+                .zip(&action.probabilities)
+                .filter(|(_, p)| **p > 0.0)
+                .map(|(state, &p)| (self.intern(&connector.tn, state), p))
+                .collect();
+        }
+        // Decompositions are deterministic. FOND uses every outcome.
         connector
             .states
             .iter()
@@ -57,16 +77,18 @@ pub(super) struct ReachBuilder {
     bijection: HashMap<u32, u32>,
     heuristic: HeuristicType,
     estimates: HCache,
+    probabilistic: bool,
 }
 
 impl ReachBuilder {
-    pub fn new(problem: &FONDProblem, heuristic: HeuristicType) -> Self {
+    pub fn new(problem: &FONDProblem, heuristic: HeuristicType, probabilistic: bool) -> Self {
         let (determinized, bijection) = OutcomeDeterminizer::from_fond_problem(problem);
         Self {
             relaxed: RelaxedComposition::new(&determinized),
             bijection,
             heuristic,
             estimates: HCache::new(),
+            probabilistic,
         }
     }
 
@@ -92,7 +114,7 @@ impl ReachBuilder {
         let mut extension = Extension::new(parent);
         let mut assigned = node.clone();
         assigned.kind = NodeKind::Assigned;
-        assigned.successors = extension.outcomes(connector);
+        assigned.successors = extension.outcomes(connector, self.probabilistic);
 
         // Only the direct successor of a decomposition may reuse its cuts.
         let warm_start = match (&self.heuristic, &connector.connection_label) {
@@ -140,7 +162,7 @@ impl ReachBuilder {
                     // Multiple primitives can interfere. Only force a sole primitive.
                     [only] if !only.connection_label.is_decomposition() => {
                         node.kind = NodeKind::Primitive;
-                        node.successors = extension.outcomes(only);
+                        node.successors = extension.outcomes(only, self.probabilistic);
                     }
                     _ => {
                         let (h, landmarks) = self.estimates.entry(key).or_insert_with(|| {
