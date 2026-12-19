@@ -1,4 +1,5 @@
 mod domain_tests;
+mod dominance;
 pub(crate) mod partial_policy;
 mod probability;
 mod reach;
@@ -12,6 +13,7 @@ use super::{
     SearchStats,
 };
 use crate::domain::{FONDProblem, Task};
+use dominance::Dominance;
 pub use partial_policy::TiebreakerKind;
 use partial_policy::{
     compute_reach_sig, delta_nearest_f_value, make_key, EscapeScratch, PartialPolicyState,
@@ -66,6 +68,9 @@ pub fn run_maxprob(
         Objective::MaxProb {
             threshold,
             evaluator: Evaluator::default(),
+            seen: std::env::var_os("KOALA_ANDSTAR_DISABLE_SEEN")
+                .is_none()
+                .then(|| Dominance::new(problem)),
         },
     ))
 }
@@ -78,6 +83,7 @@ enum Objective {
     MaxProb {
         threshold: f64,
         evaluator: Evaluator,
+        seen: Option<Dominance>,
     },
 }
 
@@ -118,10 +124,18 @@ impl Objective {
             Self::MaxProb {
                 threshold,
                 evaluator,
+                seen,
             } => {
                 let value = evaluator.evaluate(view);
                 if !value.meets(*threshold)
                     || incumbent.is_some_and(|best| !value.improves(best.value))
+                {
+                    return None;
+                }
+                if !frontier.is_empty()
+                    && seen.as_mut().is_some_and(|filter| {
+                        !filter.admit(view, frontier, evaluator, value.failure)
+                    })
                 {
                     return None;
                 }

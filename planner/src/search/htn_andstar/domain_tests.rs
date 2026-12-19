@@ -160,4 +160,64 @@ mod tests {
             assert!(solve(vec![0.5, 0.5], threshold).is_err());
         }
     }
+
+    #[test]
+    fn bounded_retries_preserve_the_best_policy() {
+        use crate::domain::FONDProblem;
+        let tries = 18;
+        let mut methods = Vec::new();
+        let tasks: Vec<_> = (0..tries).map(|i| format!("loop{i}")).collect();
+        for (i, task) in tasks.iter().enumerate() {
+            let method = |name: &str, next| {
+                (
+                    format!("{name}{i}"),
+                    task.clone(),
+                    vec!["try".into(), next],
+                    vec![(0, 1)],
+                )
+            };
+            methods.push(method("stop", "check".into()));
+            if let Some(next) = tasks.get(i + 1) {
+                methods.push(method("continue", next.clone()));
+            }
+        }
+        let problem = FONDProblem::new(
+            vec!["done".into()],
+            vec![
+                (
+                    "try".into(),
+                    vec![],
+                    vec![(vec!["done".into()], vec![]), (vec![], vec![])],
+                    vec![0.5, 0.5],
+                ),
+                (
+                    "check".into(),
+                    vec!["done".into()],
+                    vec![(vec![], vec![])],
+                    vec![1.0],
+                ),
+            ],
+            methods,
+            tasks,
+            Default::default(),
+            "loop0".into(),
+        );
+        use super::super::{search, Dominance, Evaluator, Objective};
+        let (answer, stats) = search(
+            &problem,
+            HeuristicType::HFF,
+            TiebreakerKind::Combined,
+            Objective::MaxProb {
+                threshold: 0.0,
+                evaluator: Evaluator::default(),
+                seen: Some(Dominance::new(&problem)),
+            },
+        );
+        let SearchResult::Success(policy) = answer else {
+            panic!("retry policy missing")
+        };
+        assert_eq!(policy.success_probability, 1.0 - 0.5f64.powi(tries));
+        // There are exponentially many choices about when to stop after success.
+        assert!(stats.explored_nodes < 500);
+    }
 }

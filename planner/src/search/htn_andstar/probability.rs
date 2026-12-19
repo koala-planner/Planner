@@ -37,7 +37,7 @@ fn transient(node: &ReachNode) -> bool {
 /// quadratic storage, bounded by the largest component encountered.
 #[derive(Default)]
 pub(super) struct Evaluator {
-    mass: Vec<f64>,
+    pub(super) mass: Vec<f64>,
     local: Vec<usize>,
     matrix: Vec<f64>,
     exits: Vec<f64>,
