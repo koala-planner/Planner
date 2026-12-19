@@ -180,13 +180,12 @@ pub enum NodeKind {
     Goal,
     /// No applicable expansion — dead end (V = 0.0).
     Dead,
-    /// Unassigned compound task node — still in Out_C(π).
+    /// Unassigned decision, including a choice of primitive execution order.
     /// V is pinned at `prob_upper` (admissible upper bound).
     Compound,
-    /// Compound task with an assigned method.
-    /// V is computed via its single successor.
+    /// A chosen method or primitive execution, with all its outcomes.
     Assigned,
-    /// Primitive action step.
+    /// A forced primitive action step.
     /// V is computed via weighted sum over outcome successors.
     Primitive,
 }

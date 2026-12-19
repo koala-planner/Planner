@@ -24,9 +24,14 @@ use super::{
 
 // ── Reach-graph construction ───────────────────────────────────────────────
 
+/// An applicable primitive can disable another one. Leave the order to
+/// the policy whenever more than one connector is available.
+fn needs_assignment(expansions: &[NodeExpansion]) -> bool {
+    expansions.len() > 1 || expansions[0].connection_label.is_decomposition()
+}
+
 /// Build Reach(π) for the root (empty) policy: the set of (tn, state) pairs reachable
-/// from (init_tn, init_state).  All nodes with UC ≠ ∅ are Compound (open OR nodes);
-/// nodes with UC = ∅ but applicable primitives are Primitive (auto-executed).
+/// from (init_tn, init_state). Only a sole primitive can be forced.
 ///
 /// Returns `(reach, index_map, out_c)` where:
 /// - `reach[0]` is always the initial node.
@@ -85,19 +90,7 @@ fn compute_reach(
             continue;
         }
 
-        // Algorithm 3 (Holler et al.): if UC ≠ ∅ (any decomposition exists), this is a
-        // Compound (open OR) node — the policy will assign one connector (method or
-        // primitive action) to it.  Only when UC = ∅ do we auto-execute an applicable
-        // primitive (no policy choice needed, no heuristic call).
-        //
-        // This avoids the exponential O(M^N) Primitive-node chains that primitive-eager
-        // creates for N concurrent non-det primitives with M outcomes each.
-        let has_decomposition = expansions
-            .iter()
-            .any(|e| e.connection_label.is_decomposition());
-
-        if has_decomposition {
-            // ── UC ≠ ∅ — open OR node; policy assigns a connector (method or primitive) ──
+        if needs_assignment(&expansions) {
             let (h, landmarks) = lookup_or_compute_h(
                 &node_key, tn.as_ref(), state.as_ref(), relaxed, bijection, h_type, h_cache,
             );
@@ -115,9 +108,6 @@ fn compute_reach(
             });
             out_c.push(node_idx);
         } else {
-            // ── UC = ∅ — only applicable primitives; auto-execute first one ──
-            // progress() lists primitives before decompositions and in BTreeSet-ID order,
-            // giving a fixed, consistent linearisation.
             if let Some(prim_expansion) = expansions.first() {
                 let mut successors: Vec<(usize, f64)> = Vec::new();
                 for (_i, outcome_state) in prim_expansion.states.iter().enumerate() {
@@ -291,13 +281,7 @@ fn compute_reach_incremental(
             continue;
         }
 
-        // Algorithm 3: UC ≠ ∅ → Compound (open OR node); UC = ∅ → Primitive (auto-execute).
-        let has_decomposition = expansions
-            .iter()
-            .any(|e| e.connection_label.is_decomposition());
-
-        if has_decomposition {
-            // UC ≠ ∅ — open OR node.
+        if needs_assignment(&expansions) {
             // First consult the heuristic cache; on hit reuse, on miss either
             // warm-start (LM-cut on the direct compound successor of a
             // decomposition) or do a full h_val_with_landmarks computation.
@@ -339,7 +323,6 @@ fn compute_reach_incremental(
             });
             out_c.push(n_idx);
         } else {
-            // UC = ∅ — auto-execute first applicable primitive.
             if let Some(prim_expansion) = expansions.first() {
                 let mut prim_successors: Vec<(usize, f64)> = Vec::new();
                 for (_i, outcome_state) in prim_expansion.states.iter().enumerate() {
@@ -704,6 +687,32 @@ mod tests {
 
             let (answer, _) = run(&problem, HeuristicType::HMax, TiebreakerKind::Combined);
             assert_eq!(matches!(answer, SearchResult::Success(_)), can_win);
+        }
+    }
+
+    #[test]
+    fn unordered_primitives_can_require_the_second_action_first() {
+        // Both are initially applicable, but erase disables use.
+        for order in [["erase", "use"], ["use", "erase"]] {
+            let available = "available".to_string();
+            let problem = FONDProblem::new(
+                vec![available.clone()],
+                vec![
+                    ("erase".into(), vec![], vec![(vec![], vec![available.clone()])], vec![1.0]),
+                    ("use".into(), vec![available.clone()], vec![(vec![], vec![])], vec![1.0]),
+                ],
+                vec![("both".into(), "top".into(), order.map(String::from).to_vec(), vec![])],
+                vec!["top".into()],
+                HashSet::from([available]),
+                "top".into(),
+            );
+            for h in [HeuristicType::HMax, HeuristicType::HAdd, HeuristicType::HFF, HeuristicType::HLMCut] {
+                let (answer, _) = run(&problem, h, TiebreakerKind::Combined);
+                let SearchResult::Success(policy) = answer else {
+                    panic!("use then erase must work for {order:?}");
+                };
+                assert!(policy.transitions.iter().any(|(_, output)| output.task == "use"));
+            }
         }
     }
 
