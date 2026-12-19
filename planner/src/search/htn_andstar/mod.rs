@@ -1,5 +1,6 @@
 mod domain_tests;
 mod dominance;
+mod irreversible_risk;
 pub(crate) mod partial_policy;
 mod probability;
 mod reach;

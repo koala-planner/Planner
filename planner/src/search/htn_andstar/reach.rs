@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
+use super::irreversible_risk::IrreversibleRisk;
 use super::partial_policy::{make_key, HCache, MemoKey, NodeKind, ReachNode};
 use crate::domain::{FONDProblem, Task, HTN};
 use crate::heuristics::LandmarkCuts;
@@ -78,6 +79,7 @@ pub(super) struct ReachBuilder {
     heuristic: HeuristicType,
     estimates: HCache,
     probabilistic: bool,
+    risk: IrreversibleRisk,
 }
 
 impl ReachBuilder {
@@ -89,6 +91,11 @@ impl ReachBuilder {
             heuristic,
             estimates: HCache::new(),
             probabilistic,
+            risk: if probabilistic {
+                IrreversibleRisk::new(problem)
+            } else {
+                IrreversibleRisk::default()
+            },
         }
     }
 
@@ -189,7 +196,11 @@ impl ReachBuilder {
                         });
                         node.kind = NodeKind::Compound;
                         node.cost_lower = *h as f64;
-                        node.prob_upper = if h.is_infinite() { 0.0 } else { 1.0 };
+                        node.prob_upper = if h.is_infinite() {
+                            0.0
+                        } else {
+                            self.risk.upper(&tn, &state)
+                        };
                         node.landmarks = landmarks.clone();
                         frontier.push(index);
                     }
