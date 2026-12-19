@@ -11,7 +11,7 @@ use crate::domain::HTN;
 
 pub use partial_policy::TiebreakerKind;
 use partial_policy::{
-    compute_reach_sig, delta_nearest_f_value, make_key, HCache, MemoKey, NodeKind,
+    compute_reach_sig, delta_nearest_f_value, make_key, EscapeScratch, HCache, MemoKey, NodeKind,
     PartialPolicyState, PolicyAssignment, PolicyLink, ReachNode, ReachSig, ReachView,
 };
 
@@ -397,34 +397,9 @@ fn get_or_insert_ext(
 
 // ── MinCost helpers ─────────────────────────────────────────────────────────
 
-/// Admissible lower bound on total plan assignments for MinCost AND*.
-/// Returns true iff no Dead node is reachable from reach[0].
-/// A closed FOND policy with a reachable Dead node is not a valid strong plan.
-fn is_reach_proper(view: &ReachView<'_>) -> bool {
-    let n = view.len();
-    let mut visited = vec![false; n];
-    let mut stack = vec![0usize];
-    while let Some(idx) = stack.pop() {
-        if visited[idx] {
-            continue;
-        }
-        visited[idx] = true;
-        let node = view.get(idx);
-        if matches!(node.kind, NodeKind::Dead) {
-            return false;
-        }
-        for &(succ, _) in &node.successors {
-            if !visited[succ] {
-                stack.push(succ);
-            }
-        }
-    }
-    true
-}
-
 // ── Algorithm 2 — HTN-AND* ─────────────────────────────────────────────────
 
-/// Returns a strong plan minimising the number of compound-node assignments.
+/// Search for a strong-cyclic FOND policy under fair outcomes.
 pub fn run(
     problem: &FONDProblem,
     h_type: HeuristicType,
@@ -482,11 +457,9 @@ fn run_internal(
     open.push(pi_i);
 
     let mut explored = 0u32;
+    let mut escape = EscapeScratch::default();
 
-    // Track the best closed (fully-resolved) policy found so far.
-    // We continue searching until the open list's maximum f-value proves
-    // the best-known closed policy is optimal (i.e. no open policy can
-    // beat it).
+    // A closed policy must still pass the goal-reachability check.
     let mut best_closed_prob: f64 = -1.0;
     let mut best_closed_policy: Option<PartialPolicyState> = None;
 
@@ -507,7 +480,7 @@ fn run_internal(
         // ── Closed policy found ────────────────────────────────────────────
         if pi.is_closed() {
             let reach = pi.reconstruct_reach();
-            if is_reach_proper(&ReachView::Full(&reach)) {
+            if escape.has_escape_routes(&ReachView::Full(&reach)) {
                 best_closed_prob = 1.0;
                 best_closed_policy = Some(pi);
                 eprintln!(
@@ -516,7 +489,7 @@ fn run_internal(
                     explored,
                     start_time.elapsed().as_secs_f64()
                 );
-                break; // first proper closed policy is optimal
+                break;
             }
             continue; // improper (trapped cycle) — keep searching
         }
@@ -528,7 +501,7 @@ fn run_internal(
         let index_map: HashMap<MemoKey, usize> = reach_rc
             .iter()
             .enumerate()
-            .map(|(i, node)| (make_key(node.tn.as_ref(), node.state.as_ref()), i))
+            .map(|(i, node)| (make_key(&node.tn, &node.state), i))
             .collect();
 
         // ── Expand first unresolved compound node lazily ───────────────────
@@ -592,9 +565,8 @@ fn run_internal(
                 extension: &extension,
             };
             // ── Early deadlock detection (MinCost only) ──────────────────────
-            // If any Dead node is already reachable through the resolved reach,
-            // no extension of Out_C can fix it — prune immediately.
-            if !is_reach_proper(&new_view) {
+            // Extending the frontier cannot rescue an already trapped branch.
+            if !escape.has_escape_routes(&new_view) {
                 continue;
             }
             let new_f = delta_nearest_f_value(&new_view, &new_out_c, pi.policy_size + 1);
@@ -703,6 +675,37 @@ mod tests {
     use crate::domain::{CompoundTask, Method, PrimitiveAction, Task, HTN};
     use std::collections::{BTreeSet, HashMap, HashSet};
     use std::rc::Rc;
+
+    #[test]
+    fn retry_must_have_a_route_to_the_goal() {
+        // Repeating a task allocates fresh network IDs. A failed attempt
+        // must return to the original decision, even after that renaming.
+        for can_win in [false, true] {
+            let won = "won".to_string();
+            let on_success = if can_win { vec![won.clone()] } else { vec![] };
+            let problem = FONDProblem::new(
+                vec![won.clone()],
+                vec![
+                    ("try".into(), vec![], vec![(on_success, vec![]), (vec![], vec![])], vec![0.5, 0.5]),
+                    ("finish".into(), vec![won], vec![(vec![], vec![])], vec![1.0]),
+                ],
+                vec![
+                    ("retry".into(), "top".into(), vec!["try".into(), "top".into()], vec![(0, 1)]),
+                    ("stop".into(), "top".into(), vec!["finish".into()], vec![]),
+                ],
+                vec!["top".into()],
+                HashSet::new(),
+                "top".into(),
+            );
+            let root = Rc::new(problem.init_tn.clone());
+            let renamed = Rc::new(HTN::relabel_nodes(&root, 100));
+            let key = |tn| super::make_key(tn, &problem.initial_state);
+            assert!(key(&root) == key(&renamed));
+
+            let (answer, _) = run(&problem, HeuristicType::HMax, TiebreakerKind::Combined);
+            assert_eq!(matches!(answer, SearchResult::Success(_)), can_win);
+        }
+    }
 
     #[test]
     fn deterministic_single_action() {
