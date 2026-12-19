@@ -236,6 +236,7 @@ mod tests {
             successors,
             prob_upper: 1.0,
             cost_lower: 0.0,
+            alternatives: 0,
             landmarks: vec![],
         }
     }

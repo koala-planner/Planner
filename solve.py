@@ -114,13 +114,16 @@ def solve(domain, problem, optional_flags, timeout=30, mem_limit_gb=None, output
             if capture:
                 with open(output_path, "w") as f:
                     f.write(result.stdout.decode("utf-8"))
+            return result.returncode
         except subprocess.TimeoutExpired:
             print(f'\t\ttimeout for {problem}')
-        if not keep_json:
-            try:
-                os.remove(planner_path + "result.json")
-            except FileNotFoundError:
-                pass
+            return 124
+        finally:
+            if not keep_json:
+                try:
+                    os.remove(planner_path + "result.json")
+                except FileNotFoundError:
+                    pass
     else:
         print(f"failed to serialize {problem}", file=sys.stderr)
 
@@ -135,6 +138,7 @@ if __name__ == "__main__":
     heuristic_flag = []
     threshold_flag = []
     tiebreak_flag = []
+    frontier_flag = []
     harp_flags = []
     mem_limit_gb = None
     output_path = None
@@ -147,6 +151,13 @@ if __name__ == "__main__":
             mode_flag = [arg]
         elif arg in ("--ff", "--add", "--max", "--prob", "--lmcut"):
             heuristic_flag = [arg]
+        elif arg in ("--threshold", "--tiebreak", "--frontier-order") and (
+            i + 1 == len(args) or args[i + 1].startswith("--")
+        ):
+            sys.exit(f"{arg} requires a value")
+        elif arg == "--frontier-order":
+            frontier_flag = [arg, args[i + 1]]
+            i += 1
         elif arg == "--threshold" and i + 1 < len(args):
             threshold_flag = ["--threshold", args[i + 1]]
             i += 1
@@ -166,10 +177,16 @@ if __name__ == "__main__":
             keep_json = True
         i += 1
 
+    if frontier_flag and mode_flag not in (["--andstar"], ["--andstar-fond"]):
+        sys.exit("--frontier-order requires --andstar or --andstar-fond")
+
     # Default heuristic to --ff if not specified
     if not heuristic_flag:
         print("No heuristic specified, defaulting to --ff")
         heuristic_flag = ["--ff"]
 
-    optional_flags = mode_flag + heuristic_flag + threshold_flag + tiebreak_flag + harp_flags
-    solve(domain, problem, optional_flags, mem_limit_gb=mem_limit_gb, output_path=output_path, keep_json=keep_json)
+    optional_flags = mode_flag + heuristic_flag + threshold_flag + tiebreak_flag + frontier_flag + harp_flags
+    status = solve(domain, problem, optional_flags, mem_limit_gb=mem_limit_gb,
+                   output_path=output_path, keep_json=keep_json)
+    if mode_flag in (["--andstar"], ["--andstar-fond"]):
+        sys.exit(1 if status is None else status)

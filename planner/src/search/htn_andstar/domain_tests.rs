@@ -206,7 +206,7 @@ mod tests {
         let (answer, stats) = search(
             &problem,
             HeuristicType::HFF,
-            TiebreakerKind::Combined,
+            TiebreakerKind::Combined.into(),
             Objective::MaxProb {
                 threshold: 0.0,
                 evaluator: Evaluator::default(),
@@ -219,5 +219,33 @@ mod tests {
         assert_eq!(policy.success_probability, 1.0 - 0.5f64.powi(tries));
         // There are exponentially many choices about when to stop after success.
         assert!(stats.explored_nodes < 500);
+    }
+
+    #[test]
+    fn frontier_selection_preserves_both_objectives() {
+        use super::super::{run_maxprob, FrontierOrder, SearchOrder};
+        let observation = read_json_domain("test_domains/prob_contingent_observation.json");
+        let retry = read_json_domain("test_domains/maxprob_slow_escape.json");
+        for (name, frontier) in [
+            ("fifo", FrontierOrder::Fifo),
+            ("lifo", FrontierOrder::Lifo),
+            ("min-h", FrontierOrder::MinH),
+            ("fewest-alternatives", FrontierOrder::FewestAlternatives),
+        ] {
+            assert_eq!(name.parse::<FrontierOrder>(), Ok(frontier));
+            let order = SearchOrder {
+                tiebreaker: TiebreakerKind::Combined,
+                frontier,
+            };
+            assert!(run(&observation, HeuristicType::HFF, order).0.is_success());
+            for (problem, expected) in [(&observation, 1.0), (&retry, 0.3)] {
+                let (answer, _) = run_maxprob(problem, HeuristicType::HFF, order, 0.0).unwrap();
+                let SearchResult::Success(policy) = answer else {
+                    panic!("no policy with {name}")
+                };
+                assert!((policy.success_probability - expected).abs() < 1e-13);
+            }
+        }
+        assert!("unknown".parse::<FrontierOrder>().is_err());
     }
 }

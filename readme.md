@@ -33,6 +33,13 @@ through strongly connected components of each partial policy. A cycle with no
 exit contributes zero. A finite solution need not exist for an unbounded
 recursive task network, and the search may run indefinitely.
 
+In both modes, `--frontier-order` selects a decision within a partial policy.
+The default `fifo` takes the oldest decision and `lifo` takes the newest.
+Use `min-h` for the lowest heuristic value or `fewest-alternatives` for the
+fewest applicable executions and decompositions. Ties keep FIFO order.
+`--tiebreak` controls a separate choice between equally ranked partial policies.
+It accepts `none` (default), `policy-size`, `closure` and `combined`.
+
 Both modes record choices of methods and executions. A sole applicable primitive
 with no competing method executes automatically. The policy omits those forced steps.
 

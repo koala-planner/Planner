@@ -258,6 +258,7 @@ mod tests {
                 successors,
                 cost_lower: 0.0,
                 prob_upper: 1.0,
+                alternatives: 0,
                 landmarks: vec![],
             };
             let reach = [

@@ -157,6 +157,7 @@ impl ReachBuilder {
                 prob_upper: 1.0,
                 cost_lower: 0.0,
                 successors: vec![],
+                alternatives: 0,
                 landmarks: vec![],
             };
             if !tn.is_empty() {
@@ -195,6 +196,7 @@ impl ReachBuilder {
                             }
                         });
                         node.kind = NodeKind::Compound;
+                        node.alternatives = choices.len();
                         node.cost_lower = *h as f64;
                         node.prob_upper = if h.is_infinite() {
                             0.0

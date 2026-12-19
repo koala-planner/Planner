@@ -206,10 +206,26 @@ pub struct ReachNode {
     /// Outgoing edges: (successor reach-index, edge probability).
     /// Empty for Goal, Dead, and Compound nodes.
     pub successors: Vec<(usize, f64)>,
+    /// Number of applicable connectors found when building this frontier node.
+    pub alternatives: usize,
     /// LM-cut landmark cuts discovered when computing h_val for this node.
     /// Non-empty only for Compound nodes when using the HLMCut heuristic.
     /// Used to warm-start LM-cut for child compound nodes (Pommerening & Helmert 2013).
     pub landmarks: LandmarkCuts,
+}
+
+impl super::FrontierOrder {
+    /// Choices were counted during reach construction. No need to decompose
+    /// the network again. Iterator minima keep the first entry on ties.
+    pub(super) fn select(self, frontier: &[usize], reach: &[ReachNode]) -> usize {
+        let mut nodes = frontier.iter().copied();
+        match self {
+            Self::Fifo => nodes.next(),
+            Self::Lifo => nodes.next_back(),
+            Self::MinH => nodes.min_by(|&a, &b| reach[a].cost_lower.total_cmp(&reach[b].cost_lower)),
+            Self::FewestAlternatives => nodes.min_by_key(|&i| reach[i].alternatives),
+        }.expect("a partial policy must have an unresolved decision")
+    }
 }
 
 /// A single method assignment recorded in the policy.
@@ -547,6 +563,7 @@ mod tests {
             prob_upper: 1.0,
             cost_lower,
             successors: vec![],
+            alternatives: 0,
             landmarks: vec![],
         }
     }
@@ -614,5 +631,20 @@ mod tests {
         // Closed policy (out_c empty) → -(policy_size).
         let f3 = delta_nearest_f_value(&ReachView::Full(&[]), &[], 5);
         assert!((f3 - (-5.0)).abs() < 1e-9, "expected -5.0, got {f3}");
+    }
+
+    #[test]
+    fn frontier_scores_keep_the_first_node_on_ties() {
+        use super::super::FrontierOrder::*;
+        let frontier = [3, 1, 2, 0];
+        let reach = [(9.0, 1), (2.0, 3), (2.0, 1), (5.0, 4)].map(|(h, choices)| {
+            let mut node = dummy_node(NodeKind::Compound, h);
+            node.alternatives = choices;
+            node
+        });
+        assert_eq!(Fifo.select(&frontier, &reach), 3);
+        assert_eq!(Lifo.select(&frontier, &reach), 0);
+        assert_eq!(MinH.select(&frontier, &reach), 1);
+        assert_eq!(FewestAlternatives.select(&frontier, &reach), 2);
     }
 }

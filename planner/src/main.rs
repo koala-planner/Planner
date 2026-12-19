@@ -9,7 +9,7 @@ mod search;
 
 use crate::search::fixed_method::heuristic_factory;
 use crate::search::harp::{HARPParams, HARPResult};
-use crate::search::htn_andstar::TiebreakerKind;
+use crate::search::htn_andstar::{FrontierOrder, SearchOrder, TiebreakerKind};
 use crate::search::{HeuristicType, SearchResult};
 use domain::{read_json_domain, FONDProblem};
 use search::{
@@ -26,21 +26,12 @@ fn main() {
     }
     let problem = read_json_domain(&args[1]);
 
-    // Parse --tiebreak argument (AND* only)
-    let tiebreaker = args
-        .iter()
-        .position(|x| x == "--tiebreak")
-        .and_then(|i| args.get(i + 1))
-        .map(|v| match v.as_str() {
-            "policy-size" => TiebreakerKind::PolicySize,
-            "closure" => TiebreakerKind::ClosureFirst,
-            "combined" => TiebreakerKind::Combined,
-            other => panic!(
-                "Unknown tiebreak '{}': use policy-size | closure | combined",
-                other
-            ),
-        })
-        .unwrap_or(TiebreakerKind::NoTiebreak);
+    if args.iter().any(|s| s == "--frontier-order")
+        && !matches!(args.get(2).map(String::as_str), Some("--andstar" | "--andstar-fond"))
+    {
+        eprintln!("--frontier-order requires --andstar or --andstar-fond");
+        std::process::exit(2);
+    }
 
     // Shared heuristic parsing across all solver modes
     let h_type: HeuristicType = args
@@ -68,15 +59,11 @@ fn main() {
                 println!("Running CFC_REV* flexible solver");
                 cfc_rev_star(&problem, h_type)
             }
-            "--andstar" => {
-                println!("Running HTN-AND* MaxProb solver");
-                let threshold = value_of(&args, "--threshold").unwrap_or(1.0);
-                htn_andstar(&problem, h_type, tiebreaker, Some(threshold))
-            }
-            "--andstar-fond" => {
-                println!("Running HTN-AND* FOND solver (min-cost)");
-                println!("Tiebreaker: {:?}", tiebreaker);
-                htn_andstar(&problem, h_type, tiebreaker, None)
+            "--andstar" | "--andstar-fond" => {
+                if let Err(message) = htn_andstar(&problem, h_type, &args, flag == "--andstar") {
+                    eprintln!("{message}");
+                    std::process::exit(2);
+                }
             }
             "--harp" => {
                 println!("Running HARP threshold solver");
@@ -126,16 +113,38 @@ fn ao_star(problem: &FONDProblem, h_type: HeuristicType) {
 fn htn_andstar(
     problem: &FONDProblem,
     h_type: HeuristicType,
-    tiebreaker: TiebreakerKind,
-    threshold: Option<f64>,
-) {
+    args: &[String],
+    probabilistic: bool,
+) -> Result<(), String> {
+    let option = |flag: &str, default: &str| {
+        match args.iter().position(|s| s == flag) {
+            None => Ok(default.to_string()),
+            Some(i) => args.get(i + 1).filter(|s| !s.starts_with("--")).cloned()
+                .ok_or_else(|| format!("{flag} requires a value")),
+        }
+    };
+    let tiebreaker = match option("--tiebreak", "none")?.as_str() {
+        "none" => TiebreakerKind::NoTiebreak,
+        "policy-size" => TiebreakerKind::PolicySize,
+        "closure" => TiebreakerKind::ClosureFirst,
+        "combined" => TiebreakerKind::Combined,
+        other => return Err(format!("Unknown --tiebreak '{other}'. Use none, policy-size, closure or combined.")),
+    };
+    let frontier = option("--frontier-order", "fifo")?.parse::<FrontierOrder>()?;
+    let order = SearchOrder { tiebreaker, frontier };
+    let threshold = if probabilistic {
+        println!("Running HTN-AND* MaxProb solver");
+        let value = option("--threshold", "1")?;
+        Some(value.parse::<f64>().map_err(|_| format!("Invalid --threshold '{value}'"))?)
+    } else {
+        println!("Running HTN-AND* FOND solver");
+        None
+    };
+    println!("Tiebreaker: {tiebreaker:?}");
+    println!("Frontier order: {frontier:?}");
     let (solution, stats) = match threshold {
-        None => search::htn_andstar::run(problem, h_type, tiebreaker),
-        Some(rho) => search::htn_andstar::run_maxprob(problem, h_type, tiebreaker, rho)
-            .unwrap_or_else(|message| {
-                eprintln!("{message}");
-                std::process::exit(2);
-            }),
+        None => search::htn_andstar::run(problem, h_type, order),
+        Some(rho) => search::htn_andstar::run_maxprob(problem, h_type, order, rho)?,
     };
     print!("{}", stats);
     match solution {
@@ -155,6 +164,7 @@ fn htn_andstar(
             }
         }
     }
+    Ok(())
 }
 
 /// The parameters of HARP: the defaults, replaced by the values of the flags

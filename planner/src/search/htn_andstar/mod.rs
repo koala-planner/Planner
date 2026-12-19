@@ -23,16 +23,59 @@ use partial_policy::{
 use probability::{Evaluator, Value};
 use reach::{Index, ReachBuilder};
 
+/// Which unresolved configuration to assign within a partial policy.
+/// This does not change the priority of policies in the outer OPEN queue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FrontierOrder {
+    #[default]
+    Fifo,
+    Lifo,
+    MinH,
+    FewestAlternatives,
+}
+
+impl std::str::FromStr for FrontierOrder {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "fifo" => Ok(Self::Fifo),
+            "lifo" => Ok(Self::Lifo),
+            "min-h" => Ok(Self::MinH),
+            "fewest-alternatives" => Ok(Self::FewestAlternatives),
+            _ => Err(format!(
+                "Unknown --frontier-order '{value}'. Use fifo, lifo, min-h or fewest-alternatives."
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct SearchOrder {
+    pub tiebreaker: TiebreakerKind,
+    pub frontier: FrontierOrder,
+}
+
+// Preserve FIFO for callers that only specify a policy tie break.
+impl From<TiebreakerKind> for SearchOrder {
+    fn from(tiebreaker: TiebreakerKind) -> Self {
+        Self {
+            tiebreaker,
+            frontier: FrontierOrder::Fifo,
+        }
+    }
+}
+
 /// Search for a strong-cyclic FOND policy under fair outcomes.
 pub fn run(
     problem: &FONDProblem,
     heuristic: HeuristicType,
-    tiebreaker: TiebreakerKind,
+    order: impl Into<SearchOrder>,
 ) -> (SearchResult, SearchStats) {
     search(
         problem,
         heuristic,
-        tiebreaker,
+        order.into(),
         Objective::Fond {
             escape: EscapeScratch::default(),
             seen: HashSet::new(),
@@ -45,7 +88,7 @@ pub fn run(
 pub fn run_maxprob(
     problem: &FONDProblem,
     heuristic: HeuristicType,
-    tiebreaker: TiebreakerKind,
+    order: impl Into<SearchOrder>,
     threshold: f64,
 ) -> Result<(SearchResult, SearchStats), String> {
     if !(0.0..=1.0).contains(&threshold) {
@@ -65,7 +108,7 @@ pub fn run_maxprob(
     Ok(search(
         problem,
         heuristic,
-        tiebreaker,
+        order.into(),
         Objective::MaxProb {
             threshold,
             evaluator: Evaluator::default(),
@@ -161,9 +204,13 @@ impl Objective {
 fn search(
     problem: &FONDProblem,
     heuristic: HeuristicType,
-    tiebreaker: TiebreakerKind,
+    order: SearchOrder,
     mut objective: Objective,
 ) -> (SearchResult, SearchStats) {
+    let SearchOrder {
+        tiebreaker,
+        frontier: selection,
+    } = order;
     let start = Instant::now();
     let probabilistic = matches!(objective, Objective::MaxProb { .. });
     let mut builder = ReachBuilder::new(problem, heuristic, probabilistic);
@@ -229,10 +276,15 @@ fn search(
             .enumerate()
             .map(|(i, node)| (make_key(&node.tn, &node.state), i))
             .collect();
-        let selected = pi.out_c[0];
+        let selected = selection.select(&pi.out_c, &parent);
         let node = &parent[selected];
         for connector in progress(node.tn.clone(), node.state.clone()) {
-            let mut frontier = pi.out_c[1..].to_vec();
+            let mut frontier = pi
+                .out_c
+                .iter()
+                .copied()
+                .filter(|&i| i != selected)
+                .collect();
             let (assigned, extension) = builder.assign(&index, node, &connector, &mut frontier);
             let view = ReachView::Incremental {
                 parent: &parent,
@@ -652,6 +704,7 @@ mod tests {
                 prob_upper: 1.0,
                 cost_lower: 2.0,
                 successors: vec![],
+                alternatives: 0,
                 landmarks: vec![],
             },
             ReachNode {
@@ -661,6 +714,7 @@ mod tests {
                 prob_upper: 1.0,
                 cost_lower: 5.0,
                 successors: vec![],
+                alternatives: 0,
                 landmarks: vec![],
             },
         ];
@@ -685,6 +739,7 @@ mod tests {
             prob_upper: 0.0,
             cost_lower: f64::INFINITY,
             successors: vec![],
+            alternatives: 0,
             landmarks: vec![],
         }];
         let f = super::delta_nearest_f_value(&super::ReachView::Full(&reach), &[0], 1);
