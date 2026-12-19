@@ -89,11 +89,22 @@ class FONDMerger:
         self.domain["tasks"] = filtered_tasks
         # remove added methods
         nd_methods = [x for x in self.domain["methods"] if x.startswith("fond_act__")]
-        nd_method_preconds = [x for x in self.domain["actions"] if x.startswith("__method_precondition_fond_act__")]
         for method in nd_methods:
             self.domain["methods"].pop(method)
-        for method_precond in nd_method_preconds:
-            self.domain["actions"].pop(method_precond)
+
+        # The grounder can reuse a generated precondition in an ordinary
+        # method. Dropping it would leave that method with an unknown subtask.
+        unused = {
+            name for name in self.domain["actions"]
+            if name.startswith("__method_precondition_fond_act__")
+        }
+        for method in self.domain["methods"].values():
+            if not unused:
+                break
+            unused.difference_update(method["subtasks"])
+        for name in unused:
+            self.domain["actions"].pop(name)
+
     def inject_probabilities(self, prob_map=None):
         """
         Assign probability distributions to all actions.
