@@ -2,21 +2,14 @@ use crate::heuristics::LandmarkCuts;
 use crate::search::progression::ConnectionLabel;
 use crate::domain::HTN;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 // ── MemoKey types (shared with mod.rs) ────────────────────────────────────────
 
-#[derive(Hash, PartialEq, Eq, Clone)]
-pub struct TnKey {
-    pub mappings: BTreeMap<u32, u32>,
-    pub orderings: Vec<(u32, u32)>,
-}
-
-#[derive(Hash, PartialEq, Eq, Clone)]
-pub struct StateKey(pub Vec<u32>);
-
-pub type MemoKey = (TnKey, StateKey);
+/// HTN equality and hashing ignore fresh task IDs assigned during recursion.
+/// Keep the complete network so a hash collision cannot merge configurations.
+pub type MemoKey = (Rc<HTN>, Vec<u32>);
 
 /// Cache of heuristic values keyed by `(canonical TN, canonical state)`.
 /// Shared across all partial policies in a single search run so the same
@@ -94,20 +87,76 @@ impl<'a, 'b> Iterator for ReachViewIter<'a, 'b> {
     }
 }
 
-pub fn make_key(tn: &HTN, state: &HashSet<u32>) -> MemoKey {
-    let mappings: BTreeMap<u32, u32> = tn.mappings.iter().map(|(&k, &v)| (k, v)).collect();
-    let mut orderings = tn.get_orderings();
-    orderings.sort();
-    orderings.dedup();
-    let mut sv: Vec<u32> = state.iter().copied().collect();
-    sv.sort();
-    (
-        TnKey {
-            mappings,
-            orderings,
-        },
-        StateKey(sv),
-    )
+/// A partial policy can still succeed only if every reachable configuration
+/// can reach a goal or an unassigned decision. Once closed, only goals count.
+/// Reuse the traversal buffers across children of the search.
+#[derive(Default)]
+pub(super) struct EscapeScratch {
+    reachable: Vec<bool>,
+    escapes: Vec<bool>,
+    predecessors: Vec<Vec<usize>>,
+    stack: Vec<usize>,
+}
+
+impl EscapeScratch {
+    pub(super) fn has_escape_routes(&mut self, view: &ReachView<'_>) -> bool {
+        let n = view.len();
+        if n == 0 {
+            return true;
+        }
+        self.reachable.clear();
+        self.reachable.resize(n, false);
+        self.escapes.clear();
+        self.escapes.resize(n, false);
+        if self.predecessors.len() < n {
+            self.predecessors.resize_with(n, Vec::new);
+        }
+        for list in &mut self.predecessors[..n] {
+            list.clear();
+        }
+
+        // Restrict the reverse graph to outcomes reachable under this policy.
+        self.stack.clear();
+        self.stack.push(0);
+        self.reachable[0] = true;
+        while let Some(i) = self.stack.pop() {
+            let node = view.get(i);
+            if matches!(node.kind, NodeKind::Dead) {
+                return false;
+            }
+            for &(j, _) in &node.successors {
+                self.predecessors[j].push(i);
+                if !self.reachable[j] {
+                    self.reachable[j] = true;
+                    self.stack.push(j);
+                }
+            }
+        }
+
+        // The least fixed point excludes cycles with no exit, even when
+        // no individual state is a dead end.
+        for (i, node) in view.iter().enumerate() {
+            if self.reachable[i] && matches!(node.kind, NodeKind::Goal | NodeKind::Compound) {
+                self.escapes[i] = true;
+                self.stack.push(i);
+            }
+        }
+        while let Some(i) = self.stack.pop() {
+            for &j in &self.predecessors[i] {
+                if !self.escapes[j] {
+                    self.escapes[j] = true;
+                    self.stack.push(j);
+                }
+            }
+        }
+        (0..n).all(|i| !self.reachable[i] || self.escapes[i])
+    }
+}
+
+pub fn make_key(tn: &Rc<HTN>, state: &HashSet<u32>) -> MemoKey {
+    let mut facts: Vec<_> = state.iter().copied().collect();
+    facts.sort_unstable();
+    (tn.clone(), facts)
 }
 
 /// Secondary ordering applied when two partial policies have equal f-value.
@@ -131,13 +180,12 @@ pub enum NodeKind {
     Goal,
     /// No applicable expansion — dead end (V = 0.0).
     Dead,
-    /// Unassigned compound task node — still in Out_C(π).
+    /// Unassigned decision, including a choice of primitive execution order.
     /// V is pinned at `prob_upper` (admissible upper bound).
     Compound,
-    /// Compound task with an assigned method.
-    /// V is computed via its single successor.
+    /// A chosen method or primitive execution, with all its outcomes.
     Assigned,
-    /// Primitive action step.
+    /// A forced primitive action step.
     /// V is computed via weighted sum over outcome successors.
     Primitive,
 }
@@ -504,6 +552,32 @@ mod tests {
             successors: vec![],
             landmarks: vec![],
         }
+    }
+
+    #[test]
+    fn every_reachable_branch_needs_an_escape() {
+        use NodeKind::*;
+        let mut nodes = vec![
+            dummy_node(Assigned, 0.0),
+            dummy_node(Primitive, 0.0),
+            dummy_node(Assigned, 0.0),
+            dummy_node(Goal, 0.0),
+            dummy_node(Dead, 0.0),
+        ];
+        nodes[0].successors = vec![(1, 1.0), (3, 1.0)];
+        nodes[1].successors = vec![(2, 1.0)];
+        nodes[2].successors = vec![(1, 1.0)];
+        let mut scratch = EscapeScratch::default();
+
+        // The goal on one branch cannot rescue the trap on another.
+        assert!(!scratch.has_escape_routes(&ReachView::Full(&nodes)));
+        nodes[2].successors.push((3, 1.0));
+        assert!(scratch.has_escape_routes(&ReachView::Full(&nodes)));
+        // A frontier node can still be extended to reach a goal.
+        nodes[3].kind = Compound;
+        assert!(scratch.has_escape_routes(&ReachView::Full(&nodes)));
+        nodes[1].successors.push((4, 1.0));
+        assert!(!scratch.has_escape_routes(&ReachView::Full(&nodes)));
     }
 
     #[test]
