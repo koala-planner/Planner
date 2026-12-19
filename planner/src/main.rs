@@ -126,9 +126,10 @@ fn htn_andstar(
     let tiebreaker = match option("--tiebreak", "none")?.as_str() {
         "none" => TiebreakerKind::NoTiebreak,
         "policy-size" => TiebreakerKind::PolicySize,
+        "smallest-policy-size" => TiebreakerKind::SmallestPolicySize,
         "closure" => TiebreakerKind::ClosureFirst,
         "combined" => TiebreakerKind::Combined,
-        other => return Err(format!("Unknown --tiebreak '{other}'. Use none, policy-size, closure or combined.")),
+        other => return Err(format!("Unknown --tiebreak '{other}'. Use none, policy-size, smallest-policy-size, closure or combined.")),
     };
     let frontier = option("--frontier-order", "fifo")?.parse::<FrontierOrder>()?;
     let order = SearchOrder { tiebreaker, frontier };

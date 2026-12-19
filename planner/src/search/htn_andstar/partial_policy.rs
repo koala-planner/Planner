@@ -167,6 +167,8 @@ pub enum TiebreakerKind {
     /// Prefer more assignments (deeper DFS-like dive).
     /// Analogous to greater-g tiebreaking in classical A*.
     PolicySize,
+    /// Prefer fewer assignments (smaller partial policies).
+    SmallestPolicySize,
     /// Prefer fewer unresolved compound nodes — closer to a closed policy.
     ClosureFirst,
     /// Prefer more assignments first; break further ties by fewer unresolved nodes.
@@ -441,6 +443,7 @@ impl Ord for PartialPolicyState {
             TiebreakerKind::NoTiebreak => Ordering::Equal,
             // Prefer more assignments — deeper DFS-like dive.
             TiebreakerKind::PolicySize => self.policy_size.cmp(&other.policy_size),
+            TiebreakerKind::SmallestPolicySize => other.policy_size.cmp(&self.policy_size),
             // Prefer fewer unresolved compound nodes — closer to a closed policy.
             // Reversed because fewer is better and BinaryHeap is a max-heap.
             TiebreakerKind::ClosureFirst => other.out_c.len().cmp(&self.out_c.len()),
@@ -646,5 +649,31 @@ mod tests {
         assert_eq!(Lifo.select(&frontier, &reach), 0);
         assert_eq!(MinH.select(&frontier, &reach), 1);
         assert_eq!(FewestAlternatives.select(&frontier, &reach), 2);
+    }
+
+    #[test]
+    fn smallest_policy_size_orders_heap_after_probability_and_guidance() {
+        let policy = |f_value, guidance, policy_size, insertion_order| PartialPolicyState {
+            base_reach: Rc::default(),
+            modification: None,
+            extension: vec![],
+            out_c: vec![],
+            policy_tail: None,
+            f_value,
+            guidance,
+            policy_size,
+            tiebreaker: TiebreakerKind::SmallestPolicySize,
+            insertion_order,
+        };
+        let mut heap = std::collections::BinaryHeap::new();
+        heap.push(policy(1.0, 0.0, 10, 0));
+        heap.push(policy(1.0, 0.0, 2, 2));
+        heap.push(policy(1.0, 0.0, 2, 1));
+        let first = heap.pop().unwrap();
+        assert_eq!((first.policy_size, first.insertion_order), (2, 1));
+        assert_eq!(heap.pop().unwrap().policy_size, 2);
+        assert_eq!(heap.pop().unwrap().policy_size, 10);
+        assert!(policy(0.9, 100.0, 10, 0) > policy(0.8, 0.0, 1, 0));
+        assert!(policy(1.0, 0.0, 10, 0) > policy(1.0, 1.0, 1, 0));
     }
 }

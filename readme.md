@@ -38,7 +38,9 @@ The default `fifo` takes the oldest decision and `lifo` takes the newest.
 Use `min-h` for the lowest heuristic value or `fewest-alternatives` for the
 fewest applicable executions and decompositions. Ties keep FIFO order.
 `--tiebreak` controls a separate choice between equally ranked partial policies.
-It accepts `none` (default), `policy-size`, `closure` and `combined`.
+Use `policy-size` to prefer more assignments or `smallest-policy-size` for
+fewer. Use `closure` for fewer unresolved decisions and `combined` for more
+assignments followed by fewer unresolved decisions. The default is `none`.
 
 Both modes record choices of methods and executions. A sole applicable primitive
 with no competing method executes automatically. The policy omits those forced steps.

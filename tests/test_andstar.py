@@ -28,9 +28,11 @@ def test_frontier_order_reaches_both_modes():
     command = [sys.executable, "solve.py", "tests/coin/domain.hddl", "tests/coin/problem.hddl"]
     for mode in ["--andstar", "--andstar-fond"]:
         run = subprocess.run(
-            [*command, mode, "--frontier-order", "fewest-alternatives"],
+            [*command, mode, "--frontier-order", "fewest-alternatives",
+             "--tiebreak", "smallest-policy-size"],
             cwd=ROOT, capture_output=True, text=True, check=True,
         )
+        assert "Tiebreaker: SmallestPolicySize" in run.stdout
         assert "Frontier order: FewestAlternatives" in run.stdout
     for flags in [
         ["--andstar", "--frontier-order"],
