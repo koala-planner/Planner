@@ -7,6 +7,7 @@ maps, and rewrites them as standard `oneof` blocks for downstream processing.
 
 import os
 import tempfile
+from decimal import Decimal
 
 
 def _find_matching_paren(text, start):
@@ -48,7 +49,7 @@ def _parse_probabilistic_block(block_text):
         j = i
         while j < len(inner) and not inner[j].isspace() and inner[j] != '(':
             j += 1
-        prob = float(inner[i:j])
+        prob = Decimal(inner[i:j])
         probabilities.append(prob)
         i = j
         # Skip whitespace
@@ -60,8 +61,15 @@ def _parse_probabilistic_block(block_text):
         effects.append(inner[i:end + 1])
         i = end + 1
 
+    # Sum the written decimals before converting to floats. Rounding a full
+    # distribution down would introduce a spurious no-op during grounding.
+    remaining = 1 - sum(probabilities)
+    if probabilities and remaining > 0:
+        probabilities.append(remaining)
+        effects.append('(and)')
+
     cleaned = '(oneof ' + ' '.join(effects) + ')'
-    return probabilities, cleaned
+    return [float(p) for p in probabilities], cleaned
 
 
 def _find_action_name(text, probabilistic_pos):
