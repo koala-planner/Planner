@@ -202,23 +202,28 @@ mod tests {
             Default::default(),
             "loop0".into(),
         );
-        use super::super::{search, Dominance, Evaluator, Objective};
-        let (answer, stats) = search(
-            &problem,
-            HeuristicType::HFF,
-            TiebreakerKind::Combined.into(),
-            Objective::MaxProb {
-                threshold: 0.0,
-                evaluator: Evaluator::default(),
-                seen: Some(Dominance::new(&problem)),
-            },
-        );
-        let SearchResult::Success(policy) = answer else {
-            panic!("retry policy missing")
-        };
-        assert_eq!(policy.success_probability, 1.0 - 0.5f64.powi(tries));
-        // There are exponentially many choices about when to stop after success.
-        assert!(stats.explored_nodes < 500);
+        use super::super::{search, Dominance, Evaluator, FrontierOrder, Objective, SearchOrder};
+        for frontier in [FrontierOrder::Fifo, FrontierOrder::Lifo] {
+            let (answer, stats) = search(
+                &problem,
+                HeuristicType::HFF,
+                SearchOrder {
+                    tiebreaker: TiebreakerKind::Combined,
+                    frontier,
+                },
+                Objective::MaxProb {
+                    threshold: 0.0,
+                    evaluator: Evaluator::default(),
+                    seen: Some(Dominance::new(&problem)),
+                },
+            );
+            let SearchResult::Success(policy) = answer else {
+                panic!("retry policy missing")
+            };
+            assert_eq!(policy.success_probability, 1.0 - 0.5f64.powi(tries));
+            // There are exponentially many choices about when to stop after success.
+            assert!(stats.explored_nodes < 500);
+        }
     }
 
     #[test]

@@ -16,34 +16,71 @@ struct Continuation {
     commitments: Vec<(usize, Vec<(usize, u64)>)>,
 }
 
+/// In a cycle of residual networks, some compound task must recur as a
+/// last subtask (possibly via several methods). Order the task occurrences
+/// by their longest distance to a sink, starting at the sinks. Replacing an
+/// enabled task leaves all other distances unchanged. Only last subtasks
+/// inherit its distance. If these edges form a DAG, a topological rank drops
+/// at that distance at every decomposition. Execution removes an occurrence.
+/// The same network therefore cannot recur, even under a renaming.
+fn can_cycle(problem: &FONDProblem) -> bool {
+    let mut graph = petgraph::graphmap::DiGraphMap::<u32, ()>::new();
+    for (id, task) in problem.tasks.get_all_tasks().iter().enumerate() {
+        if let Task::Compound(compound) = &*task.borrow() {
+            for method in &compound.methods {
+                let tn = &method.decomposition;
+                for (&node, &child) in &tn.mappings {
+                    if tn.get_outgoing_edges(node).is_empty() {
+                        graph.add_edge(id as u32, child, ());
+                    }
+                }
+            }
+        }
+    }
+    petgraph::algo::toposort(&graph, None).is_err()
+}
+
 pub(super) struct Dominance {
+    cyclic: bool,
     ids: HashMap<MemoKey, usize>,
     children: Vec<Vec<u32>>,
     seen: HashMap<Continuation, Vec<Prefix>>,
+    unfinished: Vec<usize>,
+    predecessors: Vec<Vec<usize>>,
+    work: Vec<usize>,
 }
 
 impl Dominance {
     pub fn new(problem: &FONDProblem) -> Self {
-        let children = problem
-            .tasks
-            .get_all_tasks()
-            .iter()
-            .map(|task| {
-                let mut children = Vec::new();
-                if let Task::Compound(compound) = &*task.borrow() {
-                    for method in &compound.methods {
-                        children.extend(method.decomposition.mappings.values().copied());
+        let cyclic = can_cycle(problem);
+        let children = if cyclic {
+            problem
+                .tasks
+                .get_all_tasks()
+                .iter()
+                .map(|task| {
+                    let mut children = Vec::new();
+                    if let Task::Compound(compound) = &*task.borrow() {
+                        for method in &compound.methods {
+                            children.extend(method.decomposition.mappings.values().copied());
+                        }
+                        children.sort_unstable();
+                        children.dedup();
                     }
-                    children.sort_unstable();
-                    children.dedup();
-                }
-                children
-            })
-            .collect();
+                    children
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Self {
+            cyclic,
             ids: HashMap::new(),
             children,
             seen: HashMap::new(),
+            unfinished: Vec::new(),
+            predecessors: Vec::new(),
+            work: Vec::new(),
         }
     }
 
@@ -55,6 +92,45 @@ impl Dominance {
             .or_insert(next)
     }
 
+    // A fixed choice which already guarantees a goal can only improve on
+    // a proposed continuation that returns to it. Prove this backwards from
+    // goals. Leave cycles and paths to unresolved decisions unproved.
+    fn mark_finished(&mut self, view: &ReachView<'_>) {
+        let n = view.len();
+        self.unfinished.clear();
+        self.work.clear();
+        if self.predecessors.len() < n {
+            self.predecessors.resize_with(n, Vec::new);
+        }
+        for list in &mut self.predecessors[..n] {
+            list.clear();
+        }
+        for (i, node) in view.iter().enumerate() {
+            let pending = match node.kind {
+                NodeKind::Goal => {
+                    self.work.push(i);
+                    0
+                }
+                NodeKind::Compound | NodeKind::Dead => usize::MAX,
+                _ => {
+                    for &(j, _) in &node.successors {
+                        self.predecessors[j].push(i);
+                    }
+                    node.successors.len()
+                }
+            };
+            self.unfinished.push(pending);
+        }
+        while let Some(i) = self.work.pop() {
+            for &parent in &self.predecessors[i] {
+                self.unfinished[parent] -= 1;
+                if self.unfinished[parent] == 0 {
+                    self.work.push(parent);
+                }
+            }
+        }
+    }
+
     fn continuation(
         &mut self,
         view: &ReachView<'_>,
@@ -63,22 +139,42 @@ impl Dominance {
         // A future network can only contain tasks already in the frontier
         // or introduced by decomposing them. Ignore ordering and applicability
         // to overestimate the set of configurations which can be revisited.
-        let mut possible = vec![false; self.children.len()];
         let mut stack = Vec::new();
         let mut ordered = Vec::with_capacity(frontier.len());
         for &i in frontier {
             let node = view.get(i);
             ordered.push((self.id(node), i));
-            stack.extend(node.tn.mappings.values().copied());
+            if self.cyclic {
+                stack.extend(node.tn.mappings.values().copied());
+            }
         }
+        ordered.sort_unstable();
+        let (frontier, indices) = ordered.into_iter().unzip();
+        let mut commitments = Vec::new();
+        // On a DAG, an optimal policy's decisions attain the optimal
+        // continuation value at every reachable node. A dominating prefix
+        // must attain that same value at the optimal frontier values. Its
+        // decisions can be completed greedily without introducing a trap.
+        if !self.cyclic {
+            return (
+                Continuation {
+                    frontier,
+                    commitments,
+                },
+                indices,
+            );
+        }
+        let mut possible = vec![false; self.children.len()];
         while let Some(id) = stack.pop() {
             if !std::mem::replace(&mut possible[id as usize], true) {
                 stack.extend(self.children[id as usize].iter().copied());
             }
         }
-        let mut commitments = Vec::new();
-        for node in view.iter() {
+        self.mark_finished(view);
+        for (i, node) in view.iter().enumerate() {
             if matches!(node.kind, NodeKind::Assigned)
+                && self.unfinished[i] != 0
+                && node.alternatives > 1
                 && node.tn.mappings.values().all(|&id| possible[id as usize])
             {
                 let mut edges: Vec<_> = node
@@ -91,8 +187,6 @@ impl Dominance {
             }
         }
         commitments.sort_unstable();
-        ordered.sort_unstable();
-        let (frontier, indices) = ordered.into_iter().unzip();
         (
             Continuation {
                 frontier,
@@ -114,8 +208,7 @@ impl Dominance {
             .iter()
             .enumerate()
             .filter(|(_, node)| matches!(node.kind, NodeKind::Goal))
-            .map(|(i, _)| evaluator.mass[i])
-            .sum();
+            .fold(0.0, |sum, (i, _)| sum + evaluator.mass[i]);
         let candidate = Prefix {
             goal: goal.to_bits(),
             weights: indices
@@ -226,6 +319,28 @@ mod tests {
     }
 
     #[test]
+    fn only_recursion_at_a_maximal_task_can_repeat_a_network() {
+        // A -> A then p grows the pending suffix. Putting p before A
+        // (or imposing no order) permits a return to A alone.
+        for (order, can_repeat) in [(vec![(0, 1)], false), (vec![(1, 0)], true), (vec![], true)] {
+            let problem = FONDProblem::new(
+                vec![],
+                vec![("p".into(), vec![], vec![(vec![], vec![])], vec![1.0])],
+                vec![(
+                    "grow".into(),
+                    "a".into(),
+                    vec!["a".into(), "p".into()],
+                    order,
+                )],
+                vec!["a".into()],
+                Default::default(),
+                "a".into(),
+            );
+            assert_eq!(can_cycle(&problem), can_repeat);
+        }
+    }
+
+    #[test]
     fn recursively_reachable_choices_are_part_of_the_key() {
         use crate::domain::HTN;
         use std::{collections::HashMap, rc::Rc};
@@ -258,7 +373,7 @@ mod tests {
                 successors,
                 cost_lower: 0.0,
                 prob_upper: 1.0,
-                alternatives: 0,
+                alternatives: 2,
                 landmarks: vec![],
             };
             let reach = [
@@ -267,6 +382,18 @@ mod tests {
             ];
             let mut seen = Dominance::new(&problem);
             let mut evaluator = Evaluator::default();
+            // A decision returning to an earlier index can already be solved.
+            // Both outcomes must finish, even if they share a successor.
+            let mut done = [
+                node("open", NodeKind::Goal, vec![]),
+                node("root", NodeKind::Assigned, vec![(2, 1.0)]),
+                node("open", NodeKind::Primitive, vec![(0, 0.5), (0, 0.5)]),
+            ];
+            seen.mark_finished(&ReachView::Full(&done));
+            assert_eq!(seen.unfinished[1], 0);
+            done[2].successors[0].0 = 1;
+            seen.mark_finished(&ReachView::Full(&done));
+            assert_ne!(seen.unfinished[1], 0);
             // Both policies first reach "open" with probability one.
             // Only the first one binds the choice at "root" on a return.
             for (view, frontier, expected) in [
