@@ -1,386 +1,25 @@
 mod domain_tests;
+mod reach;
+use reach::{Index, ReachBuilder};
 pub(crate) mod partial_policy;
 
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::domain::FONDProblem;
-use crate::relaxation::{OutcomeDeterminizer, RelaxedComposition};
-use crate::domain::HTN;
 
 pub use partial_policy::TiebreakerKind;
 use partial_policy::{
-    compute_reach_sig, delta_nearest_f_value, make_key, EscapeScratch, HCache, MemoKey, NodeKind,
-    PartialPolicyState, PolicyAssignment, PolicyLink, ReachNode, ReachSig, ReachView,
+    compute_reach_sig, delta_nearest_f_value, make_key, EscapeScratch,
+    PartialPolicyState, PolicyAssignment, PolicyLink, ReachSig, ReachView,
 };
 
 use super::progress;
-use super::{h_val_lmcut_incremental, h_val_with_landmarks};
 use super::{
-    ConnectionLabel, HeuristicType, NodeExpansion, Policy, PolicyNode, PolicyOutput,
+    ConnectionLabel, HeuristicType, Policy, PolicyNode, PolicyOutput,
     SearchResult, SearchStats,
 };
-
-// ── Reach-graph construction ───────────────────────────────────────────────
-
-/// An applicable primitive can disable another one. Leave the order to
-/// the policy whenever more than one connector is available.
-fn needs_assignment(expansions: &[NodeExpansion]) -> bool {
-    expansions.len() > 1 || expansions[0].connection_label.is_decomposition()
-}
-
-/// Build Reach(π) for the root (empty) policy: the set of (tn, state) pairs reachable
-/// from (init_tn, init_state). Only a sole primitive can be forced.
-///
-/// Returns `(reach, index_map, out_c)` where:
-/// - `reach[0]` is always the initial node.
-/// - `out_c` holds indices of unassigned compound nodes (Out_C(π)).
-fn compute_reach(
-    init_tn: Rc<HTN>,
-    init_state: Rc<HashSet<u32>>,
-    relaxed: &RelaxedComposition,
-    bijection: &HashMap<u32, u32>,
-    h_type: &HeuristicType,
-    h_cache: &mut HCache,
-) -> (Vec<ReachNode>, HashMap<MemoKey, usize>, Vec<usize>) {
-    // reach[i] starts as None and is filled when the node is dequeued.
-    let mut reach: Vec<Option<ReachNode>> = Vec::new();
-    let mut index_map: HashMap<MemoKey, usize> = HashMap::new();
-    let mut out_c: Vec<usize> = Vec::new();
-
-    // Allocate slot 0 for the initial node.
-    let init_key = make_key(&init_tn, &init_state);
-    index_map.insert(init_key.clone(), 0);
-    reach.push(None);
-
-    // BFS queue carries the canonical (tn, state) key so we can look up the
-    // heuristic cache at the Compound-node branch without recomputing make_key.
-    let mut queue: VecDeque<(Rc<HTN>, Rc<HashSet<u32>>, usize, MemoKey)> = VecDeque::new();
-    queue.push_back((init_tn, init_state, 0, init_key));
-
-    while let Some((tn, state, node_idx, node_key)) = queue.pop_front() {
-        // ── Goal ──────────────────────────────────────────────────────────
-        if tn.is_empty() {
-            reach[node_idx] = Some(ReachNode {
-                tn,
-                state,
-                kind: NodeKind::Goal,
-                prob_upper: 1.0,
-                cost_lower: 0.0,
-                successors: vec![],
-                landmarks: vec![],
-            });
-            continue;
-        }
-
-        let expansions = progress(tn.clone(), state.clone());
-
-        // ── Dead end ──────────────────────────────────────────────────────
-        if expansions.is_empty() {
-            reach[node_idx] = Some(ReachNode {
-                tn,
-                state,
-                kind: NodeKind::Dead,
-                prob_upper: 0.0,
-                cost_lower: 0.0,
-                successors: vec![],
-                landmarks: vec![],
-            });
-            continue;
-        }
-
-        if needs_assignment(&expansions) {
-            let (h, landmarks) = lookup_or_compute_h(
-                &node_key, tn.as_ref(), state.as_ref(), relaxed, bijection, h_type, h_cache,
-            );
-            let c = if h == f32::INFINITY { f64::INFINITY } else { h as f64 };
-            let p = if h == f32::INFINITY { 0.0 } else { 1.0 };
-            let (prob_upper, cost_lower) = (p, c);
-            reach[node_idx] = Some(ReachNode {
-                tn,
-                state,
-                kind: NodeKind::Compound,
-                prob_upper,
-                cost_lower,
-                successors: vec![],
-                landmarks,
-            });
-            out_c.push(node_idx);
-        } else {
-            if let Some(prim_expansion) = expansions.first() {
-                let mut successors: Vec<(usize, f64)> = Vec::new();
-                for (_i, outcome_state) in prim_expansion.states.iter().enumerate() {
-                    let p = 1.0;
-                    let succ_key = make_key(&prim_expansion.tn, outcome_state);
-                    let succ_idx = get_or_insert(
-                        succ_key,
-                        &mut index_map,
-                        &mut reach,
-                        &mut queue,
-                        prim_expansion.tn.clone(),
-                        outcome_state.clone(),
-                    );
-                    successors.push((succ_idx, p));
-                }
-                reach[node_idx] = Some(ReachNode {
-                    tn,
-                    state,
-                    kind: NodeKind::Primitive,
-                    prob_upper: 1.0,
-                    cost_lower: 0.0,
-                    successors,
-                    landmarks: vec![],
-                });
-            }
-        }
-    }
-
-    let reach = reach.into_iter().map(|n| n.unwrap()).collect();
-    (reach, index_map, out_c)
-}
-
-/// Return the reach index for `(tn, state)`, inserting a placeholder and
-/// enqueueing if the pair has not been seen before.
-fn get_or_insert(
-    key: MemoKey,
-    index_map: &mut HashMap<MemoKey, usize>,
-    reach: &mut Vec<Option<ReachNode>>,
-    queue: &mut VecDeque<(Rc<HTN>, Rc<HashSet<u32>>, usize, MemoKey)>,
-    tn: Rc<HTN>,
-    state: Rc<HashSet<u32>>,
-) -> usize {
-    if let Some(&idx) = index_map.get(&key) {
-        idx // already allocated — back-edge or convergence
-    } else {
-        let idx = reach.len();
-        index_map.insert(key.clone(), idx);
-        reach.push(None); // placeholder filled when dequeued
-        queue.push_back((tn, state, idx, key));
-        idx
-    }
-}
-
-/// Look up the heuristic value + landmarks for `(tn, state)` in the cache;
-/// on a miss compute via `h_val_with_landmarks` and insert. The cache is
-/// shared across all partial policies in a search run, so the same
-/// `(tn, state)` Compound node never recomputes its heuristic.
-fn lookup_or_compute_h(
-    key: &MemoKey,
-    tn: &HTN,
-    state: &HashSet<u32>,
-    relaxed: &RelaxedComposition,
-    bijection: &HashMap<u32, u32>,
-    h_type: &HeuristicType,
-    h_cache: &mut HCache,
-) -> (f32, crate::heuristics::LandmarkCuts) {
-    if let Some(cached) = h_cache.get(key) {
-        return cached.clone();
-    }
-    let computed = h_val_with_landmarks(tn, state, relaxed, bijection, h_type);
-    h_cache.insert(key.clone(), computed.clone());
-    computed
-}
-
-// ── Incremental reach-graph extension ─────────────────────────────────────
-
-/// Extend Reach(π) to Reach(π') by assigning `node_idx` (a Compound node in
-/// `parent_reach`) to the method whose decomposed TN is `expansion_tn`.
-///
-/// All nodes already in `parent_reach` are copied unchanged; only the
-/// newly reachable portion (from `connector` onwards) is BFS-explored.
-/// Back-edges into already-known nodes are detected via `parent_index_map`.
-///
-/// `parent_out_c[0]` must equal `node_idx` (the node being assigned).
-/// The returned `out_c` starts with `parent_out_c[1..]` and appends any
-/// new unassigned compound nodes discovered in the extension.
-fn compute_reach_incremental(
-    parent_reach: &[ReachNode],
-    parent_index_map: &HashMap<MemoKey, usize>,
-    parent_out_c: &[usize],
-    node_idx: usize,
-    connector: &NodeExpansion,
-    _node_state: Rc<HashSet<u32>>,
-    relaxed: &RelaxedComposition,
-    bijection: &HashMap<u32, u32>,
-    h_type: &HeuristicType,
-    method_action_idx: Option<usize>,
-    h_cache: &mut HCache,
-) -> (ReachNode, Vec<ReachNode>, HashMap<MemoKey, usize>, Vec<usize>) {
-    // No clone of the parent reach — only the modified node and the newly
-    // discovered tail (extension) are materialised. Downstream consumers read
-    // the virtual reach via ReachView::Incremental { parent, modified, extension }.
-    let parent_len = parent_reach.len();
-    let mut modified: ReachNode = parent_reach[node_idx].clone();
-    let mut extension: Vec<Option<ReachNode>> = Vec::new();
-    let mut index_map = HashMap::with_capacity(parent_index_map.len() + 16);
-    index_map.clone_from(parent_index_map);
-    // Carry over remaining unresolved compound nodes (skip node_idx at [0]).
-    let mut out_c: Vec<usize> = parent_out_c[1..].to_vec();
-
-    // Allocate / find the successor node(s) produced by the connector.
-    // For decomposition connectors: one deterministic successor (connector.states[0] == node_state).
-    // For primitive connectors: one successor per non-det outcome.
-    let mut queue: VecDeque<(Rc<HTN>, Rc<HashSet<u32>>, usize, MemoKey)> = VecDeque::new();
-    let mut successors: Vec<(usize, f64)> = Vec::new();
-    for (_, outcome_state) in connector.states.iter().enumerate() {
-        let p = 1.0;
-        let sk = make_key(&connector.tn, outcome_state);
-        let si = get_or_insert_ext(
-            sk,
-            &mut index_map,
-            &mut extension,
-            &mut queue,
-            connector.tn.clone(),
-            outcome_state.clone(),
-            parent_len,
-        );
-        successors.push((si, p));
-    }
-    // First successor index is used by the LM-cut warm-start check below.
-    // For decomposition connectors (single outcome) this is the only successor.
-    let first_succ_idx = successors.first().map(|(i, _)| *i).unwrap_or(0);
-
-    // Flip the node from Compound to Assigned, recording all outcome successors.
-    modified.kind = NodeKind::Assigned;
-    modified.successors = successors;
-
-    // BFS only over newly enqueued nodes — the index_map prevents
-    // re-entering any node already present in parent_reach.
-    // Every dequeued node has `n_idx >= parent_len` (back-edges into the
-    // parent are handled inline by `get_or_insert_ext`), so it always lands in
-    // `extension[n_idx - parent_len]`.
-    let is_decomp = connector.connection_label.is_decomposition();
-    while let Some((tn, state, n_idx, node_key)) = queue.pop_front() {
-        let ext_idx = n_idx - parent_len;
-        if tn.is_empty() {
-            extension[ext_idx] = Some(ReachNode {
-                tn,
-                state,
-                kind: NodeKind::Goal,
-                prob_upper: 1.0,
-                cost_lower: 0.0,
-                successors: vec![],
-                landmarks: vec![],
-            });
-            continue;
-        }
-
-        let expansions = progress(tn.clone(), state.clone());
-
-        if expansions.is_empty() {
-            extension[ext_idx] = Some(ReachNode {
-                tn,
-                state,
-                kind: NodeKind::Dead,
-                prob_upper: 0.0,
-                cost_lower: 0.0,
-                successors: vec![],
-                landmarks: vec![],
-            });
-            continue;
-        }
-
-        if needs_assignment(&expansions) {
-            // First consult the heuristic cache; on hit reuse, on miss either
-            // warm-start (LM-cut on the direct compound successor of a
-            // decomposition) or do a full h_val_with_landmarks computation.
-            let (h, landmarks) = if let Some(cached) = h_cache.get(&node_key) {
-                cached.clone()
-            } else {
-                let computed = if matches!(h_type, HeuristicType::HLMCut)
-                    && is_decomp
-                    && n_idx == first_succ_idx
-                    && method_action_idx.is_some()
-                {
-                    h_val_lmcut_incremental(
-                        tn.as_ref(),
-                        state.as_ref(),
-                        relaxed,
-                        bijection,
-                        &parent_reach[node_idx].landmarks,
-                        method_action_idx.unwrap(),
-                    )
-                } else {
-                    h_val_with_landmarks(
-                        tn.as_ref(), state.as_ref(), relaxed, bijection, h_type,
-                    )
-                };
-                h_cache.insert(node_key.clone(), computed.clone());
-                computed
-            };
-            let c = if h == f32::INFINITY { f64::INFINITY } else { h as f64 };
-            let p = if h == f32::INFINITY { 0.0 } else { 1.0 };
-            let (prob_upper, cost_lower) = (p, c);
-            extension[ext_idx] = Some(ReachNode {
-                tn,
-                state,
-                kind: NodeKind::Compound,
-                prob_upper,
-                cost_lower,
-                successors: vec![],
-                landmarks,
-            });
-            out_c.push(n_idx);
-        } else {
-            if let Some(prim_expansion) = expansions.first() {
-                let mut prim_successors: Vec<(usize, f64)> = Vec::new();
-                for (_i, outcome_state) in prim_expansion.states.iter().enumerate() {
-                    let p = 1.0;
-                    let sk = make_key(&prim_expansion.tn, outcome_state);
-                    let si = get_or_insert_ext(
-                        sk,
-                        &mut index_map,
-                        &mut extension,
-                        &mut queue,
-                        prim_expansion.tn.clone(),
-                        outcome_state.clone(),
-                        parent_len,
-                    );
-                    prim_successors.push((si, p));
-                }
-                extension[ext_idx] = Some(ReachNode {
-                    tn,
-                    state,
-                    kind: NodeKind::Primitive,
-                    prob_upper: 1.0,
-                    cost_lower: 0.0,
-                    successors: prim_successors,
-                    landmarks: vec![],
-                });
-            }
-        }
-    }
-
-    let extension: Vec<ReachNode> = extension.into_iter().map(|n| n.unwrap()).collect();
-    (modified, extension, index_map, out_c)
-}
-
-/// Like `get_or_insert`, but maintains a sparse `extension` Vec of `Option<ReachNode>`
-/// indexed from `parent_len`. Existing parent-side hits (idx < parent_len) return
-/// immediately without touching `extension`.
-fn get_or_insert_ext(
-    key: MemoKey,
-    index_map: &mut HashMap<MemoKey, usize>,
-    extension: &mut Vec<Option<ReachNode>>,
-    queue: &mut VecDeque<(Rc<HTN>, Rc<HashSet<u32>>, usize, MemoKey)>,
-    tn: Rc<HTN>,
-    state: Rc<HashSet<u32>>,
-    parent_len: usize,
-) -> usize {
-    if let Some(&idx) = index_map.get(&key) {
-        return idx; // back-edge into parent reach or earlier extension slot
-    }
-    let idx = parent_len + extension.len();
-    index_map.insert(key.clone(), idx);
-    extension.push(None); // placeholder filled when dequeued
-    queue.push_back((tn, state, idx, key));
-    idx
-}
-
-// ── MinCost helpers ─────────────────────────────────────────────────────────
-
-// ── Algorithm 2 — HTN-AND* ─────────────────────────────────────────────────
 
 /// Search for a strong-cyclic FOND policy under fair outcomes.
 pub fn run(
@@ -397,23 +36,8 @@ fn run_internal(
     tiebreaker: TiebreakerKind,
 ) -> (SearchResult, SearchStats) {
     let start_time = Instant::now();
-    let (outcome_det, bijection) = OutcomeDeterminizer::from_fond_problem(problem);
-    let relaxed = RelaxedComposition::new(&outcome_det);
-
-    // Per-search heuristic cache shared across all partial policies:
-    // every (canonical TN, canonical state) Compound node hits this cache,
-    // closing AND*'s biggest per-successor cost gap vs the single-graph AO*.
-    let mut h_cache: HCache = HashMap::new();
-
-    // Build the initial (empty) partial policy π_I.
-    let (init_reach, _init_index_map, init_out_c) = compute_reach(
-        Rc::new(problem.init_tn.clone()),
-        Rc::new(problem.initial_state.clone()),
-        &relaxed,
-        &bijection,
-        &h_type,
-        &mut h_cache,
-    );
+    let mut builder = ReachBuilder::new(problem, h_type);
+    let (init_reach, init_out_c) = builder.initial(problem);
     let init_view = ReachView::Full(&init_reach);
     let f_value = delta_nearest_f_value(&init_view, &init_out_c, 0);
     let init_sig = compute_reach_sig(&init_view, f_value, 0);
@@ -481,7 +105,7 @@ fn run_internal(
         let reach = pi.reconstruct_reach();
         let reach_rc = Rc::new(reach);
 
-        let index_map: HashMap<MemoKey, usize> = reach_rc
+        let index_map: Index = reach_rc
             .iter()
             .enumerate()
             .map(|(i, node)| (make_key(&node.tn, &node.state), i))
@@ -512,32 +136,10 @@ fn run_internal(
                 last_heartbeat = Instant::now();
             }
 
-            // For LM-cut: find the classical action index so the incremental
-            // warm-start can drop landmark cuts that contain it.
-            let method_action_idx = if matches!(h_type, HeuristicType::HLMCut) {
-                let name = match &expansion.connection_label {
-                    ConnectionLabel::Decomposition(_, m) => m.as_str(),
-                    ConnectionLabel::Execution(a, _) => a.as_str(),
-                };
-                relaxed.domain.actions.iter().position(|a| a.name == name)
-            } else {
-                None
-            };
-
-            let (modified_node, extension, _new_index_map, new_out_c) =
-                compute_reach_incremental(
-                    &reach_rc,
-                    &index_map,
-                    &pi.out_c,
-                    node_idx,
-                    expansion,
-                    node_state.clone(),
-                    &relaxed,
-                    &bijection,
-                    &h_type,
-                    method_action_idx,
-                    &mut h_cache,
-                );
+            let mut new_out_c = pi.out_c[1..].to_vec();
+            let (modified_node, extension) = builder.assign(
+                &index_map, &reach_rc[node_idx], expansion, &mut new_out_c,
+            );
             // View the parent reach + modified node + extension as a single
             // virtual reach for the f-value / signature / properness checks,
             // without ever materialising a full Vec<ReachNode>.
@@ -922,7 +524,7 @@ mod tests {
         // count = 5, h_vals = [5.0, 2.0] desc
         // delta = max(5+0, 2+1) = 5
         // min_out_c_h = 2.0, min_h_term = 1, lb = max(5, 5+1) = 6  → f = -6.0
-        use super::{NodeKind, ReachNode};
+        use super::partial_policy::{NodeKind, ReachNode};
         let dummy_tn = || Rc::new(HTN::new(
             std::collections::BTreeSet::new(),
             vec![],
@@ -957,7 +559,7 @@ mod tests {
     fn delta_nearest_infinity_cost_lower() {
         // INFINITY cost_lower is filtered from h_vals; count = policy_size + out_c = 2
         // No finite h → delta = NEG_INFINITY → lb = count = 2  → f = -2.0
-        use super::{NodeKind, ReachNode};
+        use super::partial_policy::{NodeKind, ReachNode};
         let reach = vec![ReachNode {
             tn: Rc::new(HTN::new(
                 std::collections::BTreeSet::new(),
