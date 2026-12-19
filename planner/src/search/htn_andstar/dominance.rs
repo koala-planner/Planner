@@ -3,7 +3,8 @@
 //! probability already at goals, w_i is the first-arrival probability at
 //! decision i and x_i is its eventual success probability.
 
-use super::partial_policy::{make_key, MemoKey, NodeKind, ReachNode, ReachView};
+use super::configuration::MemoKey;
+use super::partial_policy::{NodeKind, ReachNode, ReachView};
 use super::probability::Evaluator;
 use crate::domain::{FONDProblem, Task};
 use std::collections::HashMap;
@@ -86,10 +87,7 @@ impl Dominance {
 
     fn id(&mut self, node: &ReachNode) -> usize {
         let next = self.ids.len();
-        *self
-            .ids
-            .entry(make_key(&node.tn, &node.state))
-            .or_insert(next)
+        *self.ids.entry(node.key.clone()).or_insert(next)
     }
 
     // A fixed choice which already guarantees a goal can only improve on
@@ -361,20 +359,20 @@ mod tests {
                 Default::default(),
                 "root".into(),
             );
-            let node = |task: &str, kind, successors| ReachNode {
-                tn: Rc::new(HTN::new(
+            let node = |task: &str, kind, successors| {
+                let tn = Rc::new(HTN::new(
                     [0].into(),
                     vec![],
                     problem.tasks.clone(),
                     HashMap::from([(0, problem.tasks.get_id(task))]),
-                )),
-                state: Rc::default(),
-                kind,
-                successors,
-                cost_lower: 0.0,
-                prob_upper: 1.0,
-                alternatives: 2,
-                landmarks: vec![],
+                ));
+                ReachNode {
+                    key: super::super::configuration::make_key(&tn, &Default::default()),
+                    tn,
+                    successors,
+                    alternatives: 2,
+                    ..ReachNode::dummy(kind)
+                }
             };
             let reach = [
                 node("root", NodeKind::Assigned, vec![(1, 1.0)]),

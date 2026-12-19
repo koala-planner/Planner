@@ -217,27 +217,13 @@ impl Evaluator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{DomainTasks, HTN};
     use crate::search::htn_andstar::partial_policy::PartialPolicyState;
-    use std::rc::Rc;
     use NodeKind::*;
 
     fn node(kind: NodeKind, successors: Vec<(usize, f64)>) -> ReachNode {
-        let domain = Rc::new(DomainTasks::new(vec![]));
         ReachNode {
-            tn: Rc::new(HTN::new(
-                Default::default(),
-                vec![],
-                domain,
-                Default::default(),
-            )),
-            state: Rc::default(),
-            kind,
             successors,
-            prob_upper: 1.0,
-            cost_lower: 0.0,
-            alternatives: 0,
-            landmarks: vec![],
+            ..ReachNode::dummy(kind)
         }
     }
 

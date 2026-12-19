@@ -1,3 +1,4 @@
+mod configuration;
 mod domain_tests;
 mod dominance;
 mod irreversible_risk;
@@ -17,8 +18,8 @@ use crate::domain::{FONDProblem, Task};
 use dominance::Dominance;
 pub use partial_policy::TiebreakerKind;
 use partial_policy::{
-    compute_reach_sig, delta_nearest_f_value, make_key, EscapeScratch, PartialPolicyState,
-    PolicyAssignment, PolicyLink, ReachSig, ReachView,
+    compute_reach_sig, delta_nearest_f_value, EscapeScratch, PartialPolicyState, PolicyAssignment,
+    PolicyLink, ReachSig, ReachView,
 };
 use probability::{Evaluator, Value};
 use reach::{Index, ReachBuilder};
@@ -274,7 +275,7 @@ fn search(
         let index: Index = parent
             .iter()
             .enumerate()
-            .map(|(i, node)| (make_key(&node.tn, &node.state), i))
+            .map(|(i, node)| (node.key.clone(), i))
             .collect();
         let selected = selection.select(&pi.out_c, &parent);
         let node = &parent[selected];
@@ -424,7 +425,7 @@ mod tests {
             );
             let root = Rc::new(problem.init_tn.clone());
             let renamed = Rc::new(HTN::relabel_nodes(&root, 100));
-            let key = |tn| super::make_key(tn, &problem.initial_state);
+            let key = |tn| super::configuration::make_key(tn, &problem.initial_state);
             assert!(key(&root) == key(&renamed));
 
             let (answer, _) = run(&problem, HeuristicType::HMax, TiebreakerKind::Combined);
@@ -688,36 +689,10 @@ mod tests {
         // delta = max(5+0, 2+1) = 5
         // min_out_c_h = 2.0, min_h_term = 1, lb = max(5, 5+1) = 6  → f = -6.0
         use super::partial_policy::{NodeKind, ReachNode};
-        let dummy_tn = || {
-            Rc::new(HTN::new(
-                std::collections::BTreeSet::new(),
-                vec![],
-                Rc::new(DomainTasks::new(vec![])),
-                HashMap::new(),
-            ))
-        };
-        let reach = vec![
-            ReachNode {
-                tn: dummy_tn(),
-                state: Rc::new(HashSet::new()),
-                kind: NodeKind::Compound,
-                prob_upper: 1.0,
-                cost_lower: 2.0,
-                successors: vec![],
-                alternatives: 0,
-                landmarks: vec![],
-            },
-            ReachNode {
-                tn: dummy_tn(),
-                state: Rc::new(HashSet::new()),
-                kind: NodeKind::Compound,
-                prob_upper: 1.0,
-                cost_lower: 5.0,
-                successors: vec![],
-                alternatives: 0,
-                landmarks: vec![],
-            },
-        ];
+        let reach = [2.0, 5.0].map(|cost_lower| ReachNode {
+            cost_lower,
+            ..ReachNode::dummy(NodeKind::Compound)
+        });
         let f = super::delta_nearest_f_value(&super::ReachView::Full(&reach), &[0, 1], 3);
         assert!((f - (-6.0)).abs() < 1e-9, "expected -6.0, got {}", f);
     }
@@ -727,20 +702,10 @@ mod tests {
         // INFINITY cost_lower is filtered from h_vals; count = policy_size + out_c = 2
         // No finite h → delta = NEG_INFINITY → lb = count = 2  → f = -2.0
         use super::partial_policy::{NodeKind, ReachNode};
-        let reach = vec![ReachNode {
-            tn: Rc::new(HTN::new(
-                std::collections::BTreeSet::new(),
-                vec![],
-                Rc::new(DomainTasks::new(vec![])),
-                HashMap::new(),
-            )),
-            state: Rc::new(HashSet::new()),
-            kind: NodeKind::Compound,
+        let reach = [ReachNode {
             prob_upper: 0.0,
             cost_lower: f64::INFINITY,
-            successors: vec![],
-            alternatives: 0,
-            landmarks: vec![],
+            ..ReachNode::dummy(NodeKind::Compound)
         }];
         let f = super::delta_nearest_f_value(&super::ReachView::Full(&reach), &[0], 1);
         assert!((f - (-2.0)).abs() < 1e-9, "expected -2.0, got {}", f);

@@ -5,17 +5,13 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-// ── MemoKey types (shared with mod.rs) ────────────────────────────────────────
-
-/// HTN equality and hashing ignore fresh task IDs assigned during recursion.
-/// Keep the complete network so a hash collision cannot merge configurations.
-pub type MemoKey = (Rc<HTN>, Vec<u32>);
+use super::configuration::MemoKey;
 
 /// Cache of heuristic values keyed by `(canonical TN, canonical state)`.
 /// Shared across all partial policies in a single search run so the same
 /// `(tn, state)` Compound node never re-computes its heuristic — closing
 /// the gap with AO*, which by construction computes each h-value once.
-pub type HCache = HashMap<MemoKey, (f32, LandmarkCuts)>;
+pub(super) type HCache = HashMap<MemoKey, (f32, LandmarkCuts)>;
 
 /// Read-only view of a reach graph built from a parent reach plus a single
 /// modified node plus a tail of newly discovered nodes. Lets f-value /
@@ -153,12 +149,6 @@ impl EscapeScratch {
     }
 }
 
-pub fn make_key(tn: &Rc<HTN>, state: &HashSet<u32>) -> MemoKey {
-    let mut facts: Vec<_> = state.iter().copied().collect();
-    facts.sort_unstable();
-    (tn.clone(), facts)
-}
-
 /// Secondary ordering applied when two partial policies have equal f-value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TiebreakerKind {
@@ -195,6 +185,7 @@ pub enum NodeKind {
 /// One node in the reach graph Reach(π).
 #[derive(Clone)]
 pub struct ReachNode {
+    pub(super) key: MemoKey,
     pub tn: Rc<HTN>,
     pub state: Rc<HashSet<u32>>,
     pub kind: NodeKind,
@@ -214,6 +205,26 @@ pub struct ReachNode {
     /// Non-empty only for Compound nodes when using the HLMCut heuristic.
     /// Used to warm-start LM-cut for child compound nodes (Pommerening & Helmert 2013).
     pub landmarks: LandmarkCuts,
+}
+
+#[cfg(test)]
+impl ReachNode {
+    pub(super) fn dummy(kind: NodeKind) -> Self {
+        use crate::domain::DomainTasks;
+        let domain = Rc::new(DomainTasks::new(vec![]));
+        let tn = Rc::new(HTN::new(Default::default(), vec![], domain, HashMap::new()));
+        Self {
+            key: super::configuration::make_key(&tn, &HashSet::new()),
+            tn,
+            state: Rc::default(),
+            kind,
+            prob_upper: 1.0,
+            cost_lower: 0.0,
+            successors: vec![],
+            alternatives: 0,
+            landmarks: vec![],
+        }
+    }
 }
 
 impl super::FrontierOrder {
@@ -553,22 +564,8 @@ pub fn compute_reach_sig(view: &ReachView<'_>, f_value: f64, policy_size: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::DomainTasks;
-    use std::collections::{BTreeSet, HashMap};
-
     fn dummy_node(kind: NodeKind, cost_lower: f64) -> ReachNode {
-        let domain = Rc::new(DomainTasks::new(vec![]));
-        let tn = Rc::new(HTN::new(BTreeSet::new(), vec![], domain, HashMap::new()));
-        ReachNode {
-            tn,
-            state: Rc::new(HashSet::new()),
-            kind,
-            prob_upper: 1.0,
-            cost_lower,
-            successors: vec![],
-            alternatives: 0,
-            landmarks: vec![],
-        }
+        ReachNode { cost_lower, ..ReachNode::dummy(kind) }
     }
 
     #[test]

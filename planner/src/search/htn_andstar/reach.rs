@@ -4,8 +4,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
+use super::configuration::{make_key, MemoKey};
 use super::irreversible_risk::IrreversibleRisk;
-use super::partial_policy::{make_key, HCache, MemoKey, NodeKind, ReachNode};
+use super::partial_policy::{HCache, NodeKind, ReachNode};
 use crate::domain::{FONDProblem, Task, HTN};
 use crate::heuristics::LandmarkCuts;
 use crate::relaxation::{OutcomeDeterminizer, RelaxedComposition};
@@ -21,7 +22,7 @@ pub(super) type Index = HashMap<MemoKey, usize>;
 struct Extension<'a> {
     parent: &'a Index,
     added: Index,
-    queue: VecDeque<(MemoKey, Rc<HashSet<u32>>)>,
+    queue: VecDeque<(MemoKey, Rc<HTN>, Rc<HashSet<u32>>)>,
 }
 
 impl<'a> Extension<'a> {
@@ -40,7 +41,7 @@ impl<'a> Extension<'a> {
         }
         let i = self.parent.len() + self.added.len();
         self.added.insert(key.clone(), i);
-        self.queue.push_back((key, state.clone()));
+        self.queue.push_back((key, tn.clone(), state.clone()));
         i
     }
 
@@ -147,10 +148,10 @@ impl ReachBuilder {
         // Queue order is allocation order. Filling a slot can only append
         // later slots, including when several outcomes share a successor.
         let mut nodes = Vec::new();
-        while let Some((key, state)) = extension.queue.pop_front() {
+        while let Some((key, tn, state)) = extension.queue.pop_front() {
             let index = extension.parent.len() + nodes.len();
-            let tn = key.0.clone();
             let mut node = ReachNode {
+                key: key.clone(),
                 tn: tn.clone(),
                 state: state.clone(),
                 kind: NodeKind::Goal,
